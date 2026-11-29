@@ -5,6 +5,7 @@ import { gzip } from "node:zlib";
 const gzipAsync = promisify(gzip);
 import { getSql } from "@/lib/db";
 import { HASH_PATTERN } from "@/lib/server/ota";
+import { resolveStoredMedia } from "@/lib/server/r2.server";
 
 /**
  * Update files by content hash. They never change under a hash, so they are
@@ -50,12 +51,13 @@ export const Route = createFileRoute("/api/ota/assets/$hash")({
             if (!pending) {
               pending = (async () => {
                 const sql = await getSql();
-                const rows = await sql.query<{ content_type: string; data: Uint8Array }>(
-                  "select content_type, data from ota_assets where hash = $1",
+                const rows = await sql.query<{ content_type: string; data: Uint8Array | null; r2_key: string | null }>(
+                  "select content_type, data, r2_key from ota_assets where hash = $1",
                   [params.hash],
                 );
                 if (!rows[0]) return null;
-                const raw = Buffer.from(rows[0].data);
+                const raw = await resolveStoredMedia(rows[0]);
+                if (!raw) return null;
                 const type = rows[0].content_type;
                 const next: Cached = {
                   type,

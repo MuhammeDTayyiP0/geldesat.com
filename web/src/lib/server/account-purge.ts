@@ -1,5 +1,6 @@
 import type { Sql } from "@/lib/db";
 import { evictImageVariants } from "./image-serve.server";
+import { deleteR2Objects } from "./r2.server";
 
 /** Days a chat stays stored (unseen) once it is gone on both sides. */
 export const CHAT_RETENTION_DAYS = 60;
@@ -49,27 +50,30 @@ export async function purgeUserData(
       [userId, CHAT_RETENTION_DAYS],
     );
 
-    let removedImages: { id: string; storage_key: string }[] = [];
+    let removedImages: { id: string; storage_key: string; r2_key: string | null }[] = [];
     if (deleteListings) {
       await tx.query("delete from listings where user_id=$1", [userId]);
-      removedImages = await tx.query<{ id: string; storage_key: string }>(
-        "delete from mobile_listing_images where user_id=$1 returning id, storage_key",
+      removedImages = await tx.query<{ id: string; storage_key: string; r2_key: string | null }>(
+        "delete from mobile_listing_images where user_id=$1 returning id, storage_key, r2_key",
         [userId],
       );
     } else {
       // Kept listings still reference the user's photos, so those stay.
       await tx.query("update listings set status='INACTIVE' where user_id=$1", [userId]);
-      removedImages = await tx.query<{ id: string; storage_key: string }>(
+      removedImages = await tx.query<{ id: string; storage_key: string; r2_key: string | null }>(
         `delete from mobile_listing_images i where i.user_id=$1 and not exists (
            select 1 from listings l where l.user_id=$1 and (
              l.images @> jsonb_build_array('/api/mobile/images/' || i.id) or
              l.images @> jsonb_build_array('/uploads/' || i.storage_key)))
-         returning i.id, i.storage_key`,
+         returning i.id, i.storage_key, i.r2_key`,
         [userId],
       );
     }
 
-    await tx.query("delete from user_avatars where user_id=$1", [userId]);
+    const removedAvatars = await tx.query<{ r2_key: string | null }>(
+      "delete from user_avatars where user_id=$1 returning r2_key",
+      [userId],
+    );
     await tx.query("delete from stores where user_id=$1", [userId]);
     await tx.query("delete from profiles where user_id=$1", [userId]);
     if (includeAuth) {
@@ -77,7 +81,11 @@ export async function purgeUserData(
       await tx.query('delete from "account" where "userId"=$1', [userId]);
       await tx.query('delete from "user" where id=$1', [userId]);
     }
-    return removedImages;
+    return {
+      variantKeys: removedImages.flatMap((r) => [r.id, r.storage_key]),
+      r2Keys: [...removedImages.map((r) => r.r2_key), ...removedAvatars.map((r) => r.r2_key)],
+    };
   });
-  if (evicted.length) evictImageVariants(evicted.flatMap((r) => [r.id, r.storage_key]));
+  if (evicted.variantKeys.length) evictImageVariants(evicted.variantKeys);
+  if (evicted.r2Keys.length) void deleteR2Objects(evicted.r2Keys);
 }

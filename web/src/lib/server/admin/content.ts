@@ -8,6 +8,7 @@ import { DEFAULT_FLAGS, getAppConfig, setAppConfig } from "../config";
 import { FLAG_NAME_PATTERN, FLAG_PLATFORMS, VERSION_PATTERN, normalizeFlags } from "@/lib/flags";
 import { clearSiteSettingsCache, loadSiteSettings } from "../catalog";
 import { mailConfigured } from "../mail";
+import { isR2Configured } from "../r2.server";
 import { safeRedirect } from "@/lib/auth/sign-in-gate";
 import { adminMiddleware, audit, likeTerm, paged, paging, PageInput, ts, Where } from "./common";
 import { mapAudit } from "./dashboard";
@@ -510,6 +511,7 @@ export const adminSystemInfo = createServerFn({ method: "GET" })
         { key: "google", label: "Google ile giriş", ok: env("GOOGLE_CLIENT_ID") && env("GOOGLE_CLIENT_SECRET") },
         { key: "cron", label: "Zamanlanmış görevler (CRON_SECRET)", ok: env("CRON_SECRET") },
         { key: "ota", label: "Uygulama güncellemeleri (OTA_PUBLISH_TOKEN)", ok: (process.env.OTA_PUBLISH_TOKEN?.trim().length ?? 0) >= 24 },
+        { key: "r2", label: "Görsel depolama (Cloudflare R2)", ok: isR2Configured() },
         { key: "admins", label: "Önyükleme yöneticileri (ADMIN_EMAILS)", ok: env("ADMIN_EMAILS") },
       ],
       runtime: {

@@ -3,6 +3,7 @@ import { join, extname } from "node:path";
 import { createFileRoute } from "@tanstack/react-router";
 import { getSql } from "@/lib/db";
 import { storedImageResponse } from "@/lib/server/image-serve.server";
+import { resolveStoredMedia } from "@/lib/server/r2.server";
 
 const MIME_TYPES: Record<string, string> = {
   ".webp": "image/webp",
@@ -23,11 +24,14 @@ export const Route = createFileRoute("/uploads/$")({
         const response = await storedImageResponse(request, name, async () => {
           try {
             const sql = await getSql();
-            const rows = await sql.query<{ mime_type: string; data: Buffer }>(
-              "select mime_type,data from mobile_listing_images where storage_key=$1",
+            const rows = await sql.query<{ mime_type: string; data: Buffer | null; r2_key: string | null }>(
+              "select mime_type,data,r2_key from mobile_listing_images where storage_key=$1",
               [name],
             );
-            if (rows[0]) return { mimeType: rows[0].mime_type, data: rows[0].data };
+            if (rows[0]) {
+              const data = await resolveStoredMedia(rows[0]);
+              if (data) return { mimeType: rows[0].mime_type, data };
+            }
           } catch (err) {
             console.error("[uploads] lookup failed", err);
           }

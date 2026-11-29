@@ -1,5 +1,6 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { getSql } from "@/lib/db";
+import { resolveStoredMedia } from "@/lib/server/r2.server";
 
 export const Route = createFileRoute("/api/avatar/$id")({
   server: {
@@ -33,13 +34,14 @@ export const Route = createFileRoute("/api/avatar/$id")({
               },
             });
           }
-          const dataRows = await sql.query<{ data: Buffer }>(
-            "select data from user_avatars where user_id=$1",
+          const dataRows = await sql.query<{ data: Buffer | null; r2_key: string | null }>(
+            "select data, r2_key from user_avatars where user_id=$1",
             [params.id],
           );
-          if (!dataRows[0]) return new Response(null, { status: 404 });
-          const bytes = new Uint8Array(dataRows[0].data.byteLength);
-          bytes.set(dataRows[0].data);
+          const resolved = dataRows[0] ? await resolveStoredMedia(dataRows[0]) : null;
+          if (!resolved) return new Response(null, { status: 404 });
+          const bytes = new Uint8Array(resolved.byteLength);
+          bytes.set(resolved);
           return new Response(bytes, {
             headers: {
               "Content-Type": metaRows[0].mime_type,

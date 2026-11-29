@@ -397,7 +397,7 @@ export const deleteMessage = createServerFn({ method: "POST" })
   .handler(async ({ context, data }) => {
     rateLimit(`msg-del:${context.userId}`, 30, 60_000);
     const sql = await getSql();
-    const { conversationId, receiver, updatedRow } = await sql.transaction(async (tx) => {
+    const { conversationId, receiver, updatedRow, deletedR2Key } = await sql.transaction(async (tx) => {
       const rows = await tx.query<{ conversation_id: string; sender_id: string; created_at: string; kind: string; meta: unknown; content: string }>(
         "select conversation_id, sender_id, created_at, kind, meta, content from messages where id=$1 and deleted_at is null for update",
         [data.messageId],
@@ -413,11 +413,18 @@ export const deleteMessage = createServerFn({ method: "POST" })
           throw new Error("Sonuçlanmış teklif kartları silinemez.");
         }
       }
+      let deletedR2Key: string | null = null;
       if (m.kind === "image") {
         const imageId = asJson<{ image_id?: string }>(m.meta, {}).image_id;
         // While a report on this chat is open the photo stays as evidence, unseen by the two people.
         const reported = await tx.query("select 1 from reports where conversation_id=$1 and status='OPEN' limit 1", [m.conversation_id]);
-        if (imageId && !reported[0]) await tx.query("delete from chat_images where id=$1", [imageId]);
+        if (imageId && !reported[0]) {
+          const deleted = await tx.query<{ r2_key: string | null }>(
+            "delete from chat_images where id=$1 returning r2_key",
+            [imageId],
+          );
+          deletedR2Key = deleted[0]?.r2_key ?? null;
+        }
       }
       // A deleted IBAN or phone must not live on in the bell list or the push preview.
       const conv = (await tx.query<Conv>("select id, buyer_id, seller_id, listing_id from conversations where id=$1", [m.conversation_id]))[0];
@@ -432,8 +439,12 @@ export const deleteMessage = createServerFn({ method: "POST" })
         `update messages set deleted_at=now(), content=$2, meta=null where id=$1 returning ${MSG_COLUMNS}`,
         [data.messageId, DELETED_MESSAGE_TEXT],
       );
-      return { conversationId: m.conversation_id, receiver: otherUserId, updatedRow: updated[0] };
+      return { conversationId: m.conversation_id, receiver: otherUserId, updatedRow: updated[0], deletedR2Key };
     });
+    if (deletedR2Key) {
+      const { deleteR2Objects } = await import("./r2.server");
+      void deleteR2Objects([deletedR2Key]);
+    }
     const msg = mapMsg(updatedRow);
     broadcastChatUpdate(conversationId, msg);
     if (receiver) broadcastUserInbox(receiver, { type: "inbox_ping", conversationId });
@@ -846,16 +857,28 @@ export const listBlockedUsers = createServerFn({ method: "GET" })
 
 /** Store a processed chat photo and send it as a message (called by /api/chat/image). */
 export async function sendChatPhoto(sql: Sql, userId: string, conversationId: string, imageId: string, data: Buffer): Promise<ChatMessage> {
+  const { deleteR2Objects, isR2Configured, putR2Object } = await import("./r2.server");
   const conv = await myConversation(sql, conversationId, userId);
   await assertCanMessage(sql, userId, otherOf(conv, userId));
   const content = "📷 Fotoğraf";
-  const { msg, duplicated } = await sql.transaction(async (tx) => {
-    await tx.query(
-      "insert into chat_images (id, conversation_id, uploader_id, mime_type, data) values ($1,$2,$3,'image/webp',$4)",
-      [imageId, conv.id, userId, data],
-    );
-    return persistMessage(tx, conv, userId, { content, kind: "image", meta: { image_id: imageId } });
-  });
+  const r2Key = isR2Configured() ? `chat/${conv.id}/${imageId}.webp` : null;
+  if (r2Key) {
+    await putR2Object(r2Key, data, "image/webp");
+  }
+  let msg: ChatMessage;
+  let duplicated: boolean;
+  try {
+    ({ msg, duplicated } = await sql.transaction(async (tx) => {
+      await tx.query(
+        "insert into chat_images (id, conversation_id, uploader_id, mime_type, data, r2_key, byte_size) values ($1,$2,$3,'image/webp',$4,$5,$6)",
+        [imageId, conv.id, userId, r2Key ? null : data, r2Key, data.byteLength],
+      );
+      return persistMessage(tx, conv, userId, { content, kind: "image", meta: { image_id: imageId } });
+    }));
+  } catch (err) {
+    if (r2Key) void deleteR2Objects([r2Key]);
+    throw err;
+  }
   if (!duplicated) await emitDelivered(sql, conv, userId, msg, content);
   return msg;
 }

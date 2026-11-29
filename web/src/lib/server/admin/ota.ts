@@ -74,7 +74,7 @@ export async function listAdminOtaUpdates(sql: Sql, opts?: { updateId?: string }
             array_agg(u.platform order by u.platform) as platforms, min(u.message) as message,
             min(u.rollout)::int as rollout, bool_or(u.critical) as critical, min(u.created_at) as created_at,
             min(u.created_by) as created_by, min(p.display_name) as creator, min(u.republished_from) as republished_from,
-            (select coalesce(sum(octet_length(a.data)), 0) from ota_assets a
+            (select coalesce(sum(coalesce(a.byte_size, octet_length(a.data))), 0) from ota_assets a
               where a.hash in (
                 select x.launch_asset->>'hash' from ota_updates x where x.group_id = u.group_id
                 union

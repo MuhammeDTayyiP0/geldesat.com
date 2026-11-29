@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { getSql, type Sql } from "@/lib/db";
 import { rateLimit } from "./helpers";
 import { evictImageVariants } from "./image-serve.server";
+import { deleteR2Objects, isR2Configured, putR2Object } from "./r2.server";
 
 /** Photos uploaded but not yet attached to any listing, per user, per day. */
 const PENDING_IMAGE_CAP = 60;
@@ -19,10 +20,13 @@ let lastOrphanSweep = 0;
 async function sweepOrphanImages(sql: Sql): Promise<void> {
   if (Date.now() - lastOrphanSweep < 60 * 60_000) return;
   lastOrphanSweep = Date.now();
-  const removed = await sql.query<{ id: string; storage_key: string }>(
-    `delete from mobile_listing_images i where i.created_at < now() - interval '24 hours' and ${ORPHAN_SQL} returning i.id, i.storage_key`,
+  const removed = await sql.query<{ id: string; storage_key: string; r2_key: string | null }>(
+    `delete from mobile_listing_images i where i.created_at < now() - interval '24 hours' and ${ORPHAN_SQL} returning i.id, i.storage_key, i.r2_key`,
   );
-  if (removed.length) evictImageVariants(removed.flatMap((r) => [r.id, r.storage_key]));
+  if (removed.length) {
+    evictImageVariants(removed.flatMap((r) => [r.id, r.storage_key]));
+    void deleteR2Objects(removed.map((r) => r.r2_key));
+  }
 }
 
 /** Throttle uploads and cap unattached photos so the database cannot be filled with junk. */
@@ -88,10 +92,20 @@ export async function saveListingImage(bytes: Uint8Array, userId: string): Promi
     throw new Error("Fotoğraf işlenemedi. Farklı bir fotoğraf deneyin.");
   }
   const filename = `${Date.now()}_${randomUUID().replace(/-/g, "").slice(0, 10)}.webp`;
-  await sql.query(
-    "insert into mobile_listing_images (id,user_id,storage_key,mime_type,data) values ($1,$2,$3,'image/webp',$4)",
-    [randomUUID(), userId, filename, master],
-  );
+  const useR2 = isR2Configured();
+  const r2Key = useR2 ? `listings/${filename}` : null;
+  if (r2Key) {
+    await putR2Object(r2Key, master, "image/webp");
+  }
+  try {
+    await sql.query(
+      "insert into mobile_listing_images (id,user_id,storage_key,mime_type,data,r2_key,byte_size) values ($1,$2,$3,'image/webp',$4,$5,$6)",
+      [randomUUID(), userId, filename, r2Key ? null : master, r2Key, master.byteLength],
+    );
+  } catch (err) {
+    if (r2Key) void deleteR2Objects([r2Key]);
+    throw err;
+  }
   return `/uploads/${filename}`;
 }
 
@@ -108,7 +122,7 @@ export async function deleteUnusedListingImages(sql: Sql, userId: string, urls: 
     ),
   ];
   if (!keys.length) return;
-  const removed = await sql.query<{ id: string; storage_key: string }>(
+  const removed = await sql.query<{ id: string; storage_key: string; r2_key: string | null }>(
     `delete from mobile_listing_images i
      where i.user_id = $1
        and (i.storage_key = any($2::text[]) or i.id = any($2::text[]))
@@ -120,8 +134,11 @@ export async function deleteUnusedListingImages(sql: Sql, userId: string, urls: 
        and not exists (
          select 1 from stores s where s.logo_url = '/uploads/' || i.storage_key
        )
-     returning i.id, i.storage_key`,
+     returning i.id, i.storage_key, i.r2_key`,
     [userId, keys],
   );
-  if (removed.length) evictImageVariants(removed.flatMap((r) => [r.id, r.storage_key]));
+  if (removed.length) {
+    evictImageVariants(removed.flatMap((r) => [r.id, r.storage_key]));
+    void deleteR2Objects(removed.map((r) => r.r2_key));
+  }
 }

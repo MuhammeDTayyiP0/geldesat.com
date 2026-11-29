@@ -2,6 +2,7 @@ import { asIso } from "@/lib/utils";
 import { getSql, withAdvisoryLock, type Sql } from "@/lib/db";
 import { ACCOUNT_GRACE_DAYS, CHAT_RETENTION_DAYS, purgeUserData } from "./account-purge";
 import { disconnectUserStreams } from "./chat-bus";
+import { deleteR2Objects } from "./r2.server";
 
 /** Shown in chats and reviews in place of a purged account. */
 export const DELETED_USER_NAME = "Silinmiş kullanıcı";
@@ -111,8 +112,8 @@ export async function sweepRetention(force = false): Promise<void> {
   try {
     await withAdvisoryLock("geldesat:retention", async (sql) => {
       // Files of OTA updates nothing refers to any more; recent ones stay for a possible rollback.
-      await sql
-        .query(
+      const removedOta = await sql
+        .query<{ r2_key: string | null }>(
           `delete from ota_assets
            where hash in (
              select a.hash from ota_assets a
@@ -122,9 +123,14 @@ export async function sweepRetention(force = false): Promise<void> {
                  where u.launch_asset ->> 'hash' = a.hash or u.assets @> jsonb_build_array(jsonb_build_object('hash', a.hash))
                )
              limit 500
-           )`,
+           )
+           returning r2_key`,
         )
-        .catch((err) => console.error("[retention] ota asset cleanup failed", err));
+        .catch((err) => {
+          console.error("[retention] ota asset cleanup failed", err);
+          return [] as { r2_key: string | null }[];
+        });
+      if (removedOta.length) void deleteR2Objects(removedOta.map((r) => r.r2_key));
       const due = await sql.query<{ user_id: string }>(
         `select user_id from profiles
          where deletion_requested_at is not null and deletion_requested_at < now() - make_interval(days => $1)
@@ -138,11 +144,18 @@ export async function sweepRetention(force = false): Promise<void> {
           console.error("[retention] account purge failed", user_id, err);
         }
       }
-      await sql.query(
-        `delete from conversations where id in (
-           select id from conversations where purge_after is not null and purge_after < now() limit 500
-         )`,
+      const purgeConvs = await sql.query<{ id: string }>(
+        "select id from conversations where purge_after is not null and purge_after < now() limit 500",
       );
+      if (purgeConvs.length) {
+        const convIds = purgeConvs.map((c) => c.id);
+        const chatImgKeys = await sql.query<{ r2_key: string | null }>(
+          "select r2_key from chat_images where conversation_id = any($1::text[]) and r2_key is not null",
+          [convIds],
+        );
+        await sql.query("delete from conversations where id = any($1::text[])", [convIds]);
+        if (chatImgKeys.length) void deleteR2Objects(chatImgKeys.map((r) => r.r2_key));
+      }
       await sql.query(
         `delete from client_errors where id in (
            select id from client_errors where created_at < now() - interval '30 days' limit 1000
