@@ -218,7 +218,7 @@ function NearbyRail() {
     if (!city) return setItems(null);
     let alive = true;
     setItems(null);
-    searchCatalog({ data: { city, limit: 12, page: 1, sort: "date_desc" } })
+    searchCatalog({ data: { city, limit: 12, page: 1, sort: "date_desc", skipCount: true } })
       .then((r) => alive && setItems(r.listings))
       .catch(() => alive && setItems([]));
     return () => {

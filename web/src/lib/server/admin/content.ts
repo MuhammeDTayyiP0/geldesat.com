@@ -132,15 +132,15 @@ const AUDIENCES = {
 } as const;
 
 const AUDIENCE_SQL: Record<keyof typeof AUDIENCES, string> = {
-  all: "select user_id from profiles where banned_at is null and deletion_requested_at is null",
-  active_30d: "select user_id from profiles where banned_at is null and deletion_requested_at is null and last_seen_at > now() - interval '30 days'",
-  sellers: "select p.user_id from profiles p where p.banned_at is null and p.deletion_requested_at is null and exists (select 1 from listings l where l.user_id = p.user_id)",
-  stores: "select p.user_id from profiles p join stores s on s.user_id = p.user_id where p.banned_at is null and p.deletion_requested_at is null",
-  admins: "select user_id from profiles where role = 'ADMIN' and banned_at is null and deletion_requested_at is null",
+  all: "select user_id, notify_prefs from profiles where banned_at is null and deletion_requested_at is null",
+  active_30d: "select user_id, notify_prefs from profiles where banned_at is null and deletion_requested_at is null and last_seen_at > now() - interval '30 days'",
+  sellers: "select p.user_id, p.notify_prefs from profiles p where p.banned_at is null and p.deletion_requested_at is null and exists (select 1 from listings l where l.user_id = p.user_id)",
+  stores: "select p.user_id, p.notify_prefs from profiles p join stores s on s.user_id = p.user_id where p.banned_at is null and p.deletion_requested_at is null",
+  admins: "select user_id, notify_prefs from profiles where role = 'ADMIN' and banned_at is null and deletion_requested_at is null",
 };
 
 const wantsSystem = (channel: "inapp" | "push") =>
-  `coalesce((select p.notify_prefs -> 'system' ->> '${channel}' from profiles p where p.user_id = a.user_id), 'true') <> 'false'`;
+  `coalesce(a.notify_prefs -> 'system' ->> '${channel}', 'true') <> 'false'`;
 
 export const adminAudienceSizes = createServerFn({ method: "GET" })
   .middleware([adminMiddleware])
@@ -461,12 +461,21 @@ export const adminSystemInfo = createServerFn({ method: "GET" })
       }
     };
     const [countEntries, version, size, migrations, imageBytes, sessions] = await Promise.all([
-      Promise.all(
-        TABLES.map(async (t) => {
-          const n = await safe(async () => num((await sql.query<{ n: number }>(`select count(*) as n from ${t}`))[0]?.n), -1);
-          return [t, n] as const;
-        }),
-      ),
+      dbSource === "postgres"
+        ? safe(async () => {
+            const statRows = await sql.query<{ relname: string; n: number }>(
+              "select relname, n_live_tup::bigint as n from pg_stat_user_tables where relname = any($1::text[])",
+              [[...TABLES]],
+            );
+            const byName = new Map(statRows.map((r) => [r.relname, num(r.n)]));
+            return TABLES.map((t) => [t, byName.get(t) ?? 0] as const);
+          }, TABLES.map((t) => [t, -1] as const))
+        : Promise.all(
+            TABLES.map(async (t) => {
+              const n = await safe(async () => num((await sql.query<{ n: number }>(`select count(*) as n from ${t}`))[0]?.n), -1);
+              return [t, n] as const;
+            }),
+          ),
       safe(async () => (await sql.query<{ v: string }>("select version() as v"))[0]?.v ?? "", ""),
       safe(async () => num((await sql.query<{ n: number }>("select pg_database_size(current_database()) as n"))[0]?.n), 0),
       safe(async () => {

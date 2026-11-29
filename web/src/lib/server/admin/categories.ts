@@ -223,22 +223,38 @@ export const adminCreateCategories = createServerFn({ method: "POST" })
         [data.parentId],
       );
       let order = num(max[0]?.m);
+      const existingCats = await tx.query<{ id: string; slug: string }>("select id, slug from categories");
       const taken = new Set<string>();
+      for (const c of existingCats) {
+        taken.add(c.id);
+        taken.add(c.slug);
+      }
       const created: Array<{ id: string; name: string }> = [];
+      const orders: number[] = [];
+      const parents: (string | null)[] = [];
+      const icons: (string | null)[] = [];
       for (const name of names) {
-        const id = await uniqueId(tx, slugify(data.parentId ? `${data.parentId}-${name}` : name), taken);
+        const base = slugify(data.parentId ? `${data.parentId}-${name}` : name) || "kategori";
+        let id = base;
+        let n = 2;
+        while (taken.has(id)) id = `${base}-${n++}`;
         taken.add(id);
         order += 1;
-        await tx.query("delete from category_old_slugs where slug = $1", [id]);
-        await tx.query("insert into categories (id, name, slug, parent_id, icon, sort_order) values ($1,$2,$1,$3,$4,$5)", [
-          id,
-          name,
-          data.parentId,
-          data.parentId ? null : data.icon || null,
-          order,
-        ]);
         created.push({ id, name });
+        orders.push(order);
+        parents.push(data.parentId);
+        icons.push(data.parentId ? null : data.icon || null);
       }
+      const ids = created.map((c) => c.id);
+      const catNames = created.map((c) => c.name);
+      await tx.query("delete from category_old_slugs where slug = any($1::text[])", [ids]);
+      await tx.query(
+        `insert into categories (id, name, slug, parent_id, icon, sort_order)
+         select v.id, v.name, v.id, v.parent_id, v.icon, v.sort_order
+         from unnest($1::text[], $2::text[], $3::text[], $4::text[], $5::int[])
+           as v(id, name, parent_id, icon, sort_order)`,
+        [ids, catNames, parents, icons, orders],
+      );
       return { parentName, created };
     });
     clearCategoryCache();
@@ -484,12 +500,13 @@ export const adminSetCategoryAttributes = createServerFn({ method: "POST" })
         if (found.length !== unique.length) throw new Error("Bazı özellikler bulunamadı.");
       }
       await tx.query("delete from category_attributes where category_id = $1", [data.categoryId]);
-      for (const item of unique) {
-        await tx.query("insert into category_attributes (category_id, attribute_id, required) values ($1,$2,$3)", [
-          data.categoryId,
-          item.attributeId,
-          item.required,
-        ]);
+      if (unique.length) {
+        await tx.query(
+          `insert into category_attributes (category_id, attribute_id, required)
+           select $1, v.attribute_id, v.required
+           from unnest($2::text[], $3::boolean[]) as v(attribute_id, required)`,
+          [data.categoryId, unique.map((i) => i.attributeId), unique.map((i) => i.required)],
+        );
       }
       return catName;
     });

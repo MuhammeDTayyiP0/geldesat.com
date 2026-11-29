@@ -5,9 +5,9 @@ import { useSyncExternalStore } from "react";
  * fresh from the chat stream); other chrome such as the mobile bottom bar reads
  * them here instead of polling the server on its own.
  */
-export type UnreadState = { messages: number; notifications: number };
+export type UnreadState = { messages: number; notifications: number; deletionPurgeAt?: string | null };
 
-const EMPTY: UnreadState = { messages: 0, notifications: 0 };
+const EMPTY: UnreadState = { messages: 0, notifications: 0, deletionPurgeAt: null };
 let state = EMPTY;
 const listeners = new Set<() => void>();
 

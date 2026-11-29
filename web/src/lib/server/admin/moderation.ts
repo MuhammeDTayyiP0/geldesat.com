@@ -2,7 +2,7 @@ import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
 import { getSql } from "@/lib/db";
 import { asJson, num } from "@/lib/utils";
-import { notify } from "../helpers";
+import { notifyMany } from "../helpers";
 import { adminMiddleware, auditMany, likeTerm, paged, paging, PageInput, strOrNull, ts, tsOrNull, Where } from "./common";
 
 /* ───────────────────────────── Reports ───────────────────────────── */
@@ -231,10 +231,16 @@ export const adminResolveReports = createServerFn({ method: "POST" })
       return { rows, listings };
     });
 
-    await Promise.all(
+    await notifyMany(
       listings.map((l) => {
         const why = note || rows.find((r) => !r.conversation_id && r.listing_id === l.id)?.reason || "Yayın kurallarına aykırılık";
-        return notify(l.user_id, "listing", "İlanınız yayından kaldırıldı", `"${l.title}" şikayet incelemesi sonucunda kaldırıldı. Gerekçe: ${why}`, `/ilan/${l.slug}`);
+        return {
+          userId: l.user_id,
+          type: "listing",
+          title: "İlanınız yayından kaldırıldı",
+          body: `"${l.title}" şikayet incelemesi sonucunda kaldırıldı. Gerekçe: ${why}`,
+          link: `/ilan/${l.slug}`,
+        };
       }),
     );
     await auditMany(sql, context.adminId, [

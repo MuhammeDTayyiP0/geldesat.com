@@ -126,18 +126,25 @@ export const adminUserDetail = createServerFn({ method: "POST" })
     );
     const x = rows[0];
     if (!x) throw new Error("Kullanıcı bulunamadı.");
-    const [stats, sessions, listings, reviews, reportsAgainst, store, log, credits, creditLedger] = await Promise.all([
+    const [listingAgg, reviewAgg, otherStats, sessions, listings, reviews, reportsAgainst, store, log, credits, creditLedger] = await Promise.all([
+      sql.query<{ pending: number; rejected: number; inactive: number; views: number }>(
+        `select
+           count(*) filter (where status = 'PENDING')::int as pending,
+           count(*) filter (where status = 'REJECTED')::int as rejected,
+           count(*) filter (where status in ('INACTIVE','SOLD'))::int as inactive,
+           coalesce(sum(view_count), 0)::bigint as views
+         from listings where user_id = $1`,
+        [data.userId],
+      ),
+      sql.query<{ reviews_received: number; rating_avg: number }>(
+        "select count(*)::int as reviews_received, coalesce(avg(rating), 0) as rating_avg from reviews where seller_id = $1",
+        [data.userId],
+      ),
       sql.query<Record<string, unknown>>(
         `select
-           (select count(*) from listings where user_id = $1 and status = 'PENDING') as pending,
-           (select count(*) from listings where user_id = $1 and status = 'REJECTED') as rejected,
-           (select count(*) from listings where user_id = $1 and status in ('INACTIVE','SOLD')) as inactive,
-           (select coalesce(sum(view_count), 0) from listings where user_id = $1) as views,
            (select count(*) from favorites where user_id = $1) as favorites,
            (select count(*) from conversations where buyer_id = $1 or seller_id = $1) as conversations,
            (select count(*) from messages where sender_id = $1) as messages_sent,
-           (select count(*) from reviews where seller_id = $1) as reviews_received,
-           (select coalesce(avg(rating), 0) from reviews where seller_id = $1) as rating_avg,
            (select count(*) from reports where reporter_id = $1) as reports_filed,
            (select count(*) from user_blocks where blocked_id = $1) as blocked_by`,
         [data.userId],
@@ -184,7 +191,7 @@ export const adminUserDetail = createServerFn({ method: "POST" })
         [data.userId],
       ),
     ]);
-    const s = stats[0] ?? {};
+    const s = { ...(listingAgg[0] ?? {}), ...(reviewAgg[0] ?? {}), ...(otherStats[0] ?? {}) };
     return {
       user: {
         ...mapUser(x),

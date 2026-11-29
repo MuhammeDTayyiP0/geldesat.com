@@ -6,7 +6,7 @@ import { asIso, asJson, formatPrice, newId, num } from "@/lib/utils";
 import { DELETE_WINDOW_MS, DELETED_MESSAGE_TEXT, EDIT_WINDOW_MS, MAX_TEMPLATE_LENGTH, MAX_TEMPLATES, type ChatMessage, type OfferStatus } from "@/lib/chat-shared";
 import { resolveUserPrefs } from "@/lib/user-prefs";
 import { ensureProfile, firstInWindow, notify, rateLimit, resetWindow } from "./helpers";
-import { chatVisibleTo, DELETED_USER_NAME, hideConversationFor, isClosedAccount, reopenConversation } from "./retention";
+import { chatVisibleTo, DELETED_USER_NAME, hideConversationFor } from "./retention";
 import {
   broadcastChatMessage,
   broadcastChatRead,
@@ -67,15 +67,28 @@ const otherOf = (conv: Conv, userId: string) => (conv.buyer_id === userId ? conv
 const sideOf = (conv: Conv, userId: string) => (conv.buyer_id === userId ? "buyer" : "seller");
 
 async function assertCanMessage(sql: Sql, from: string, to: string) {
-  if (await isClosedAccount(sql, from)) throw new Error("Hesabınız kapatılma sürecinde olduğu için mesaj gönderemezsiniz.");
-  if (await blockedBetween(sql, from, to)) throw new Error("Bu kullanıcıyla mesajlaşamazsınız.");
-  if (await isClosedAccount(sql, to)) throw new Error("Bu kullanıcı hesabını kapattı. Mesaj gönderilemez.");
+  const [closedRows, blocked] = await Promise.all([
+    sql.query<{ user_id: string; closed: boolean }>(
+      `select user_id, (deletion_requested_at is not null or banned_at is not null) as closed
+       from profiles where user_id = any($1::text[])`,
+      [[from, to]],
+    ),
+    blockedBetween(sql, from, to),
+  ]);
+  const byId = new Map(closedRows.map((r) => [r.user_id, r.closed]));
+  if (byId.get(from)) throw new Error("Hesabınız kapatılma sürecinde olduğu için mesaj gönderemezsiniz.");
+  if (blocked) throw new Error("Bu kullanıcıyla mesajlaşamazsınız.");
+  if (byId.get(to)) throw new Error("Bu kullanıcı hesabını kapattı. Mesaj gönderilemez.");
 }
 
-/** Whether `viewer` may see when `other` read messages (other's privacy switch). */
-async function readsVisible(sql: Sql, other: string): Promise<boolean> {
-  const rows = await sql.query<{ read_receipts: boolean }>("select read_receipts from profiles where user_id=$1", [other]);
-  return rows[0]?.read_receipts ?? true;
+/** Whether both participants allow read receipts (single batched profiles query). */
+async function readsVisiblePair(sql: Sql, a: string, b: string): Promise<boolean> {
+  const rows = await sql.query<{ user_id: string; read_receipts: boolean }>(
+    "select user_id, read_receipts from profiles where user_id = any($1::text[])",
+    [[a, b]],
+  );
+  const byId = new Map(rows.map((r) => [r.user_id, r.read_receipts]));
+  return (byId.get(a) ?? true) && (byId.get(b) ?? true);
 }
 
 /**
@@ -123,8 +136,13 @@ async function persistMessage(
     throw new Error("Mesaj kaydedilemedi.");
   }
   const receiver = otherOf(conv, senderId);
-  await tx.query(`update conversations set updated_at=now(), ${sideOf(conv, receiver)}_archived_at=null where id=$1`, [conv.id]);
-  await reopenConversation(tx, conv.id);
+  await tx.query(
+    `update conversations
+     set updated_at=now(), ${sideOf(conv, receiver)}_archived_at=null,
+         buyer_hidden_at=null, seller_hidden_at=null, purge_after=null
+     where id=$1`,
+    [conv.id],
+  );
   return { msg: mapMsg(rows[0]), duplicated: false };
 }
 
@@ -183,19 +201,14 @@ export const startConversation = createServerFn({ method: "POST" })
     if (listing[0].user_id === context.userId) throw new Error("Kendi ilanınıza mesaj gönderemezsiniz.");
     await assertCanMessage(sql, context.userId, listing[0].user_id);
     const conv = await sql.transaction(async (tx) => {
-      await tx.query(
+      const rows = await tx.query<Conv>(
         `insert into conversations (id, listing_id, buyer_id, seller_id) values ($1,$2,$3,$4)
-         on conflict (listing_id, buyer_id) do update set updated_at = now()`,
+         on conflict (listing_id, buyer_id) do update set updated_at = now()
+         returning id, buyer_id, seller_id, listing_id`,
         [newId("cnv"), data.listingId, context.userId, listing[0].user_id],
       );
-      const c = (
-        await tx.query<Conv>(
-          "select id, buyer_id, seller_id, listing_id from conversations where listing_id=$1 and buyer_id=$2",
-          [data.listingId, context.userId],
-        )
-      )[0];
-      if (!c) throw new Error("Konuşma başlatılamadı.");
-      return c;
+      if (!rows[0]) throw new Error("Konuşma başlatılamadı.");
+      return rows[0];
     });
     if (data.content) await deliver(sql, conv, context.userId, { content: data.content });
     if (data.offer !== undefined) await deliverOffer(sql, conv, context.userId, data.offer, undefined, listing[0].currency ?? "TRY");
@@ -434,7 +447,7 @@ export const listConversations = createServerFn({ method: "GET" })
     const sql = await getSql();
     const rows = await sql.query<Record<string, unknown>>(
       `select cv.id, cv.listing_id, cv.buyer_id, cv.seller_id, cv.updated_at,
-              l.title as listing_title, l.slug as listing_slug, l.images, l.price, l.currency, l.status as listing_status,
+              l.title as listing_title, l.slug as listing_slug, l.images->>0 as listing_image, l.price, l.currency, l.status as listing_status,
               op.display_name as other_name, op.avatar_url as other_avatar, coalesce(op.deletion_requested_at, op.banned_at) as other_closing,
               case when cv.buyer_id = $1 then cv.seller_id else cv.buyer_id end as other_id,
               case when cv.buyer_id = $1 then cv.buyer_archived_at else cv.seller_archived_at end as archived_at,
@@ -470,7 +483,7 @@ export const listConversations = createServerFn({ method: "GET" })
       listing_id: r.listing_id ? String(r.listing_id) : "",
       listing_title: r.listing_title ? String(r.listing_title) : "İlan kaldırıldı",
       listing_slug: r.listing_slug ? String(r.listing_slug) : "",
-      listing_image: r.images ? (asJson<string[]>(r.images, [])[0] ?? null) : null,
+      listing_image: r.listing_image ? String(r.listing_image) : null,
       listing_status: r.listing_status ? String(r.listing_status) : "REMOVED",
       price: r.price ? num(r.price) : 0,
       currency: r.currency ? String(r.currency) : "TRY",
@@ -500,33 +513,38 @@ export const getThread = createServerFn({ method: "POST" })
     const sql = await getSql();
     const conv = await myConversation(sql, data.conversationId, context.userId);
     const otherId = otherOf(conv, context.userId);
-    const head = await sql.query<Record<string, unknown>>(
-      `select l.title, l.slug, l.images, l.price, l.currency, l.status as listing_status,
-              op.display_name as other_name, op.avatar_url as other_avatar, op.last_seen_at as other_last_seen,
-              coalesce(op.deletion_requested_at, op.banned_at) as other_closing, coalesce(op.read_receipts, true) as other_receipts,
-              coalesce(mp.read_receipts, true) as my_receipts,
-              case when cv.buyer_id = $3 then cv.buyer_pinned_at is not null else cv.seller_pinned_at is not null end as pinned,
-              case when cv.buyer_id = $3 then (cv.buyer_muted_until is not null and cv.buyer_muted_until > now()) else (cv.seller_muted_until is not null and cv.seller_muted_until > now()) end as muted
-       from conversations cv
-       left join listings l on l.id = cv.listing_id
-       left join profiles op on op.user_id = $2
-       left join profiles mp on mp.user_id = $3
-       where cv.id = $1`,
-      [conv.id, otherId, context.userId],
-    );
-    const h = head[0] ?? {};
-    const [blockedByMeRows, blockedByOtherRows] = await Promise.all([
-      sql.query("select 1 from user_blocks where blocker_id=$1 and blocked_id=$2 limit 1", [context.userId, otherId]),
-      sql.query("select 1 from user_blocks where blocker_id=$1 and blocked_id=$2 limit 1", [otherId, context.userId]),
+    const [head, blockRows, page] = await Promise.all([
+      sql.query<Record<string, unknown>>(
+        `select l.title, l.slug, l.images->>0 as listing_image, l.price, l.currency, l.status as listing_status,
+                op.display_name as other_name, op.avatar_url as other_avatar, op.last_seen_at as other_last_seen,
+                coalesce(op.deletion_requested_at, op.banned_at) as other_closing, coalesce(op.read_receipts, true) as other_receipts,
+                coalesce(mp.read_receipts, true) as my_receipts,
+                case when cv.buyer_id = $3 then cv.buyer_pinned_at is not null else cv.seller_pinned_at is not null end as pinned,
+                case when cv.buyer_id = $3 then (cv.buyer_muted_until is not null and cv.buyer_muted_until > now()) else (cv.seller_muted_until is not null and cv.seller_muted_until > now()) end as muted
+         from conversations cv
+         left join listings l on l.id = cv.listing_id
+         left join profiles op on op.user_id = $2
+         left join profiles mp on mp.user_id = $3
+         where cv.id = $1`,
+        [conv.id, otherId, context.userId],
+      ),
+      sql.query<{ blocker_id: string }>(
+        `select blocker_id from user_blocks
+         where (blocker_id=$1 and blocked_id=$2) or (blocker_id=$2 and blocked_id=$1)`,
+        [context.userId, otherId],
+      ),
+      sql.query<Record<string, unknown>>(
+        `select ${MSG_COLUMNS} from messages where conversation_id=$1 order by created_at desc limit $2`,
+        [conv.id, THREAD_PAGE + 1],
+      ),
     ]);
+    const h = head[0] ?? {};
+    const blockedByMe = blockRows.some((b) => b.blocker_id === context.userId);
+    const blockedByOther = blockRows.some((b) => b.blocker_id === otherId);
     // Receipts are mutual, like WhatsApp: hidden if either side turned them off.
     const showReads = Boolean(h.other_receipts) && Boolean(h.my_receipts);
     // Blocking in either direction also hides presence, so neither can watch the other.
-    const blocked = Boolean(blockedByMeRows[0] || blockedByOtherRows[0]);
-    const page = await sql.query<Record<string, unknown>>(
-      `select ${MSG_COLUMNS} from messages where conversation_id=$1 order by created_at desc limit $2`,
-      [conv.id, THREAD_PAGE + 1],
-    );
+    const blocked = blockedByMe || blockedByOther;
     const hasMore = page.length > THREAD_PAGE;
     const messages = page.slice(0, THREAD_PAGE).reverse().map((m) => mapMsg(m, !showReads && String(m.sender_id) === context.userId));
     const firstUnread = messages.find((m) => m.sender_id !== context.userId && !m.read_at && !m.deleted);
@@ -537,7 +555,7 @@ export const getThread = createServerFn({ method: "POST" })
         listing_id: conv.listing_id ?? "",
         listing_title: h.title ? String(h.title) : "İlan kaldırıldı",
         listing_slug: h.slug ? String(h.slug) : "",
-        listing_image: h.images ? (asJson<string[]>(h.images, [])[0] ?? null) : null,
+        listing_image: h.listing_image ? String(h.listing_image) : null,
         listing_price: h.price ? num(h.price) : null,
         listing_currency: h.currency ? String(h.currency) : "TRY",
         listing_status: h.listing_status ? String(h.listing_status) : "REMOVED",
@@ -556,8 +574,8 @@ export const getThread = createServerFn({ method: "POST" })
       hasMore,
       firstUnreadId: firstUnread?.id ?? null,
       showReads,
-      blockedByMe: Boolean(blockedByMeRows[0]),
-      blockedByOther: Boolean(blockedByOtherRows[0]),
+      blockedByMe,
+      blockedByOther,
     };
   });
 
@@ -569,12 +587,14 @@ export const loadOlderMessages = createServerFn({ method: "POST" })
     if (!Number.isFinite(Date.parse(data.before))) return { messages: [], hasMore: false };
     const sql = await getSql();
     const conv = await myConversation(sql, data.conversationId, context.userId);
-    const showReads = (await readsVisible(sql, otherOf(conv, context.userId))) && (await readsVisible(sql, context.userId));
-    const page = await sql.query<Record<string, unknown>>(
-      `select ${MSG_COLUMNS} from messages where conversation_id=$1 and created_at < $2::timestamptz
-       order by created_at desc limit $3`,
-      [conv.id, data.before, THREAD_PAGE + 1],
-    );
+    const [showReads, page] = await Promise.all([
+      readsVisiblePair(sql, otherOf(conv, context.userId), context.userId),
+      sql.query<Record<string, unknown>>(
+        `select ${MSG_COLUMNS} from messages where conversation_id=$1 and created_at < $2::timestamptz
+         order by created_at desc limit $3`,
+        [conv.id, data.before, THREAD_PAGE + 1],
+      ),
+    ]);
     return {
       messages: page.slice(0, THREAD_PAGE).reverse().map((m) => mapMsg(m, !showReads && String(m.sender_id) === context.userId)),
       hasMore: page.length > THREAD_PAGE,
@@ -592,28 +612,33 @@ export const pollThread = createServerFn({ method: "POST" })
     const sql = await getSql();
     const conv = await myConversation(sql, data.conversationId, context.userId);
     const otherId = otherOf(conv, context.userId);
-    const showReads = (await readsVisible(sql, otherId)) && (await readsVisible(sql, context.userId));
     const after = new Date(data.after);
     const afterIso = Number.isNaN(after.getTime()) ? new Date(Date.now() - 60_000).toISOString() : after.toISOString();
-    const fresh = await sql.query<Record<string, unknown>>(
-      `select ${MSG_COLUMNS} from messages
-       where conversation_id=$1 and (created_at > $2::timestamptz or updated_at > $2::timestamptz)
-       order by created_at asc limit 100`,
-      [conv.id, afterIso],
-    );
-    const reads = showReads
-      ? await sql.query<{ id: string; read_at: string }>(
-          "select id, read_at from messages where conversation_id=$1 and sender_id=$2 and read_at > $3::timestamptz - interval '60 seconds'",
-          [conv.id, context.userId, afterIso],
-        )
-      : [];
-    const blocked = await blockedBetween(sql, context.userId, otherId);
-    const lastSeen = blocked ? [] : await sql.query<{ last_seen_at: string | null }>("select last_seen_at from profiles where user_id=$1", [otherId]);
+    const [profRows, fresh, reads, blocked] = await Promise.all([
+      sql.query<{ user_id: string; read_receipts: boolean; last_seen_at: string | null }>(
+        "select user_id, read_receipts, last_seen_at from profiles where user_id = any($1::text[])",
+        [[context.userId, otherId]],
+      ),
+      sql.query<Record<string, unknown>>(
+        `select ${MSG_COLUMNS} from messages
+         where conversation_id=$1 and (created_at > $2::timestamptz or updated_at > $2::timestamptz)
+         order by created_at asc limit 100`,
+        [conv.id, afterIso],
+      ),
+      sql.query<{ id: string; read_at: string }>(
+        "select id, read_at from messages where conversation_id=$1 and sender_id=$2 and read_at > $3::timestamptz - interval '60 seconds' limit 200",
+        [conv.id, context.userId, afterIso],
+      ),
+      blockedBetween(sql, context.userId, otherId),
+    ]);
+    const profById = new Map(profRows.map((p) => [p.user_id, p]));
+    const showReads = (profById.get(otherId)?.read_receipts ?? true) && (profById.get(context.userId)?.read_receipts ?? true);
+    const otherLastSeen = blocked ? null : profById.get(otherId)?.last_seen_at ?? null;
     return {
       messages: fresh.map((m) => mapMsg(m, !showReads && String(m.sender_id) === context.userId)),
-      reads: reads.map((r) => ({ id: String(r.id), read_at: asIso(r.read_at) })),
+      reads: showReads ? reads.map((r) => ({ id: String(r.id), read_at: asIso(r.read_at) })) : [],
       other_online: !blocked && isOnline(otherId),
-      other_last_seen: lastSeen[0]?.last_seen_at ? asIso(lastSeen[0].last_seen_at) : null,
+      other_last_seen: otherLastSeen ? asIso(otherLastSeen) : null,
     };
   });
 
@@ -625,25 +650,26 @@ export const markThreadRead = createServerFn({ method: "POST" })
     const sql = await getSql();
     const conv = await myConversation(sql, data.conversationId, context.userId);
     const side = sideOf(conv, context.userId);
-    await sql.query(`update conversations set ${side}_marked_unread=false where id=$1`, [conv.id]);
     // Read means caught up: the next message may notify again, even within the quiet window.
     resetWindow(`msgnotify:${context.userId}:${conv.id}`);
-    const read = await sql.query<{ id: string }>(
-      `update messages set read_at=now()
-       where conversation_id=$1 and sender_id<>$2 and read_at is null ${data.messageIds?.length ? "and id = any($3)" : ""}
-       returning id`,
-      data.messageIds?.length ? [conv.id, context.userId, data.messageIds] : [conv.id, context.userId],
-    );
+    const [, read] = await Promise.all([
+      sql.query(`update conversations set ${side}_marked_unread=false where id=$1`, [conv.id]),
+      sql.query<{ id: string }>(
+        `update messages set read_at=now()
+         where conversation_id=$1 and sender_id<>$2 and read_at is null ${data.messageIds?.length ? "and id = any($3)" : ""}
+         returning id`,
+        data.messageIds?.length ? [conv.id, context.userId, data.messageIds] : [conv.id, context.userId],
+      ),
+      sql.query("update notifications set read_at=now() where user_id=$1 and link=$2 and read_at is null", [
+        context.userId,
+        `/mesajlar/${conv.id}`,
+      ]),
+    ]);
     if (read.length) {
       const nowIso = new Date().toISOString();
-      const showReads = (await readsVisible(sql, context.userId)) && (await readsVisible(sql, otherOf(conv, context.userId)));
+      const showReads = await readsVisiblePair(sql, context.userId, otherOf(conv, context.userId));
       if (showReads) broadcastChatRead(conv.id, read.map((r) => ({ id: r.id, read_at: nowIso })));
     }
-    // The chat is read, so its "Yeni mesaj" bell notifications are too.
-    await sql.query("update notifications set read_at=now() where user_id=$1 and link=$2 and read_at is null", [
-      context.userId,
-      `/mesajlar/${conv.id}`,
-    ]);
     broadcastUserInbox(context.userId, { type: "read_update", conversationId: conv.id });
     return { ok: true, readCount: read.length };
   });
@@ -681,13 +707,16 @@ export const markConversationUnread = createServerFn({ method: "POST" })
     const conv = await myConversation(sql, data.conversationId, context.userId);
     if (!data.unread) {
       // "Okundu" means the messages too; otherwise the badge stays.
-      const reads = await sql.query<{ id: string; read_at: unknown }>(
-        "update messages set read_at=now() where conversation_id=$1 and sender_id<>$2 and read_at is null returning id, read_at",
-        [conv.id, context.userId],
-      );
-      await sql.query("update notifications set read_at=now() where user_id=$1 and type='message' and link=$2 and read_at is null", [
-        context.userId,
-        `/mesajlar/${conv.id}`,
+      const [reads] = await Promise.all([
+        sql.query<{ id: string; read_at: unknown }>(
+          "update messages set read_at=now() where conversation_id=$1 and sender_id<>$2 and read_at is null returning id, read_at",
+          [conv.id, context.userId],
+        ),
+        sql.query("update notifications set read_at=now() where user_id=$1 and type='message' and link=$2 and read_at is null", [
+          context.userId,
+          `/mesajlar/${conv.id}`,
+        ]),
+        sql.query(`update conversations set ${sideOf(conv, context.userId)}_marked_unread=false where id=$1`, [conv.id]),
       ]);
       if (reads.length) {
         broadcastChatRead(
@@ -695,8 +724,9 @@ export const markConversationUnread = createServerFn({ method: "POST" })
           reads.map((r) => ({ id: r.id, read_at: asIso(r.read_at) })),
         );
       }
+    } else {
+      await sql.query(`update conversations set ${sideOf(conv, context.userId)}_marked_unread=true where id=$1`, [conv.id]);
     }
-    await sql.query(`update conversations set ${sideOf(conv, context.userId)}_marked_unread=$2 where id=$1`, [conv.id, data.unread]);
     broadcastUserInbox(context.userId, { type: "inbox_ping", conversationId: conv.id });
     return { ok: true };
   });
@@ -803,7 +833,7 @@ export const listBlockedUsers = createServerFn({ method: "GET" })
     const rows = await sql.query<{ blocked_id: string; created_at: string; display_name: string | null; avatar_url: string | null }>(
       `select b.blocked_id, b.created_at, p.display_name, p.avatar_url
        from user_blocks b left join profiles p on p.user_id = b.blocked_id
-       where b.blocker_id=$1 order by b.created_at desc`,
+       where b.blocker_id=$1 order by b.created_at desc limit 500`,
       [context.userId],
     );
     return rows.map((r) => ({
@@ -861,9 +891,9 @@ export const loadAroundMessage = createServerFn({ method: "POST" })
       conv.id,
     ]);
     if (!target[0]) throw new Error("Mesaj bulunamadı");
-    const showReads = (await readsVisible(sql, otherOf(conv, context.userId))) && (await readsVisible(sql, context.userId));
     const half = 30;
-    const [before, after] = await Promise.all([
+    const [showReads, before, after] = await Promise.all([
+      readsVisiblePair(sql, otherOf(conv, context.userId), context.userId),
       sql.query<Record<string, unknown>>(
         `select ${MSG_COLUMNS} from messages where conversation_id=$1 and created_at < $2 order by created_at desc limit $3`,
         [conv.id, target[0].created_at, half + 1],

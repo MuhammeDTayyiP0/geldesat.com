@@ -8,16 +8,31 @@ export const DEFAULT_FLAGS: FlagRules = {
   doping_enabled: fullRule(false, "Doping / vitrin satışı ekranları."),
 };
 
-/** Get a config value from the database. */
+const CONFIG_TTL_MS = 60_000;
+const configCache = new Map<string, { value: unknown; at: number }>();
+
+/** Clear in-process config and flag caches (used on writes and in test isolation). */
+export function clearAppConfigCache(): void {
+  configCache.clear();
+  flagCache = null;
+}
+
+/** Get a config value from the database (cached 60s in-process, cleared on write). */
 export async function getAppConfig<T>(key: string, fallback: T): Promise<T> {
+  const hit = configCache.get(key);
+  if (hit && Date.now() - hit.at < CONFIG_TTL_MS) {
+    return hit.value === undefined ? fallback : asJson<T>(hit.value, fallback);
+  }
   try {
     const sql = await getSql();
     const rows = await sql.query<{ value: unknown }>(
       "select value from app_config where key = $1",
       [key],
     );
-    if (!rows.length || rows[0].value === undefined) return fallback;
-    return asJson<T>(rows[0].value, fallback);
+    const val = rows.length ? rows[0].value : undefined;
+    configCache.set(key, { value: val, at: Date.now() });
+    if (val === undefined) return fallback;
+    return asJson<T>(val, fallback);
   } catch (err) {
     console.error(`[app_config] Failed to get key ${key}:`, err);
     return fallback;
@@ -34,6 +49,7 @@ export async function setAppConfig<T>(key: string, value: T): Promise<void> {
      set value = excluded.value, updated_at = now()`,
     [key, JSON.stringify(value)],
   );
+  configCache.delete(key);
   if (key === "features") flagCache = null;
 }
 

@@ -32,16 +32,36 @@ export const Route = createFileRoute("/api/mobile/client-errors")({
           const parsed = z.object({ errors: z.array(Report).min(1).max(10) }).safeParse(await readJson(request, 64 * 1024));
           if (!parsed.success) return Response.json({ success: false, error: "Rapor okunamadı." }, { status: 400 });
           const sql = await getSql();
+          const platforms: string[] = [];
+          const appVersions: (string | null)[] = [];
+          const updateIds: (string | null)[] = [];
+          const deviceIds: (string | null)[] = [];
+          const fatals: boolean[] = [];
+          const messages: string[] = [];
+          const stacks: (string | null)[] = [];
+          const screens: (string | null)[] = [];
+
           for (const e of parsed.data.errors) {
             rateLimit("client-errors:global", 3000, 60 * 60_000);
             const updateId = e.updateId?.trim().toLowerCase() || null;
             const deviceScope = e.deviceId?.trim() || ipKey;
             const dedupKey = `client-err:${deviceScope}:${updateId ?? ""}:${e.platform}:${e.screen ?? ""}:${e.message.slice(0, 160)}`;
             if (!firstInWindow(dedupKey, 10 * 60_000)) continue;
+            platforms.push(e.platform);
+            appVersions.push(e.appVersion ?? null);
+            updateIds.push(updateId);
+            deviceIds.push(e.deviceId ?? null);
+            fatals.push(e.fatal ?? false);
+            messages.push(e.message);
+            stacks.push(e.stack ?? null);
+            screens.push(e.screen ?? null);
+          }
+
+          if (platforms.length) {
             await sql.query(
               `insert into client_errors (platform, app_version, update_id, device_id, fatal, message, stack, screen)
-               values ($1,$2,$3,$4,$5,$6,$7,$8)`,
-              [e.platform, e.appVersion ?? null, updateId, e.deviceId ?? null, e.fatal ?? false, e.message, e.stack ?? null, e.screen ?? null],
+               select * from unnest($1::text[], $2::text[], $3::text[], $4::text[], $5::boolean[], $6::text[], $7::text[], $8::text[])`,
+              [platforms, appVersions, updateIds, deviceIds, fatals, messages, stacks, screens],
             );
           }
           return Response.json({ success: true });

@@ -22,25 +22,27 @@ export const Route = createFileRoute("/api/mobile/listings/$id")({
         try {
           const sql = await getSql();
           const listingNo = listingNoFromSlug(params.id);
-          const rows = await sql.query<Record<string, unknown>>(
-            `select l.*, (l.approved_at is not null) as approved, c.name as category_name, c.slug as category_slug,
-                    p.display_name as seller_name, p.avatar_url as seller_avatar, s.name as store_name, s.slug as store_slug,
-                    coalesce(p.phone_visibility, 'members') as phone_visibility, coalesce(p.show_whatsapp, true) as show_whatsapp,
-                    (coalesce(nullif(trim(l.phone_override), ''), nullif(trim(p.phone), '')) is not null) as has_phone,
-                    coalesce((select json_agg(b.kind) from boosts b where b.listing_id=l.id and b.ends_at>now()), '[]'::json) as boosts
-             from listings l
-             join categories c on c.id=l.category_id
-             left join profiles p on p.user_id=l.user_id
-             left join stores s on s.id=l.store_id
-             where ${listingNo ? "l.listing_no = $1::bigint" : "l.id=$1 or lower(l.slug)=lower($1) or lower(l.legacy_slug)=lower($1)"}
-             limit 1`,
-            // Same rules as the site: the number at the end of an address identifies the
-            // listing, so links stay good after a title edit.
-            [listingNo ? String(listingNo) : params.id],
-          );
+          const [rows, userId] = await Promise.all([
+            sql.query<Record<string, unknown>>(
+              `select l.*, (l.approved_at is not null) as approved, c.name as category_name, c.slug as category_slug,
+                      p.display_name as seller_name, p.avatar_url as seller_avatar, s.name as store_name, s.slug as store_slug,
+                      coalesce(p.phone_visibility, 'members') as phone_visibility, coalesce(p.show_whatsapp, true) as show_whatsapp,
+                      (coalesce(nullif(trim(l.phone_override), ''), nullif(trim(p.phone), '')) is not null) as has_phone,
+                      coalesce((select json_agg(b.kind) from boosts b where b.listing_id=l.id and b.ends_at>now()), '[]'::json) as boosts
+               from listings l
+               join categories c on c.id=l.category_id
+               left join profiles p on p.user_id=l.user_id
+               left join stores s on s.id=l.store_id
+               where ${listingNo ? "l.listing_no = $1::bigint" : "l.id=$1 or lower(l.slug)=lower($1) or lower(l.legacy_slug)=lower($1)"}
+               limit 1`,
+              // Same rules as the site: the number at the end of an address identifies the
+              // listing, so links stay good after a title edit.
+              [listingNo ? String(listingNo) : params.id],
+            ),
+            sessionUserId(request),
+          ]);
           if (!rows[0]) return Response.json({ success: false, error: "İlan bulunamadı." }, { status: 404 });
           const listing = mapListing(rows[0]);
-          const userId = await sessionUserId(request);
           // Same rule as the site: sold and expired listings stay readable, the rest only for the owner or active admin.
           if (listing.status !== "ACTIVE" && listing.status !== "SOLD" && userId !== listing.user_id) {
             const adminProf = userId
@@ -53,9 +55,6 @@ export const Route = createFileRoute("/api/mobile/listings/$id")({
               return Response.json({ success: false, error: "İlan yayında değil." }, { status: 404 });
             }
           }
-          const favoriteRows = userId
-            ? await sql.query<{ listing_id: string }>("select listing_id from favorites where user_id=$1 and listing_id=$2", [userId, listing.id])
-            : [];
           const fetchSimilar = (narrow: boolean) => {
             const hasPriceBand = narrow && listing.price > 0;
             const queryParams: (string | number)[] = hasPriceBand
@@ -71,34 +70,44 @@ export const Route = createFileRoute("/api/mobile/listings/$id")({
               queryParams,
             );
           };
-          const [history, similarNarrow, reviews, stats, responseStats, catAttrs] = await Promise.all([
-            sql.query<{ price: number | string; recorded_at: string }>("select price,recorded_at from price_history where listing_id=$1 order by recorded_at asc", [listing.id]),
+          const notOwner = Boolean(userId && userId !== listing.user_id);
+          const [favoriteRows, history, similarNarrow, reviews, stats, responseStats, catAttrs, sellerReviewEligible, existingReview] = await Promise.all([
+            userId
+              ? sql.query<{ listing_id: string }>("select listing_id from favorites where user_id=$1 and listing_id=$2", [userId, listing.id])
+              : Promise.resolve([]),
+            sql.query<{ price: number | string; recorded_at: string }>(
+              "select price,recorded_at from price_history where listing_id=$1 order by recorded_at asc limit 50",
+              [listing.id],
+            ),
             fetchSimilar(listing.price > 0),
             sql.query<Record<string, unknown>>(
               `select r.id,r.rating,r.comment,r.created_at,p.display_name as reviewer
-               from reviews r left join profiles p on p.user_id=r.reviewer_id where r.seller_id=$1 order by r.created_at desc limit 6`, [listing.user_id],
+               from reviews r left join profiles p on p.user_id=r.reviewer_id where r.seller_id=$1 order by r.created_at desc limit 6`,
+              [listing.user_id],
             ),
             sql.query<{ favorite_count: number; phone_reveal_count: number; rating_avg: number; rating_count: number }>(
               `select
                 (select count(*)::int from favorites where listing_id=$1) as favorite_count,
                 (select count(distinct viewer_id)::int from phone_reveals where listing_id=$1) as phone_reveal_count,
                 (select coalesce(avg(rating),0) from reviews where seller_id=$2) as rating_avg,
-                (select count(*)::int from reviews where seller_id=$2) as rating_count`, [listing.id, listing.user_id],
+                (select count(*)::int from reviews where seller_id=$2) as rating_count`,
+              [listing.id, listing.user_id],
             ),
             getSellerResponseStats(sql, listing.user_id),
             inheritedAttributes(listing.category_id),
-            userId && userId !== listing.user_id ? recordListingView(userId, listing.id).catch(() => undefined) : Promise.resolve(),
+            notOwner && userId ? canReviewSeller(sql, userId, listing.user_id) : Promise.resolve(false),
+            notOwner && userId
+              ? sql.query<{ rating: number; comment: string | null }>(
+                  "select rating,comment from reviews where seller_id=$1 and reviewer_id=$2 limit 1",
+                  [listing.user_id, userId],
+                )
+              : Promise.resolve([]),
+            notOwner && userId ? recordListingView(userId, listing.id).catch(() => undefined) : Promise.resolve(),
           ]);
           const similarRows = similarNarrow.length > 0 || listing.price <= 0 ? similarNarrow : await fetchSimilar(false);
           const attrUnits = Object.fromEntries(
             catAttrs.flatMap((a) => (a.unit ? [[a.name, a.unit] as const] : [])),
           ) as Record<string, string>;
-          const sellerReviewEligible = Boolean(userId && userId !== listing.user_id && (await canReviewSeller(sql, userId, listing.user_id)));
-          const existingReview = userId && userId !== listing.user_id
-            ? await sql.query<{ rating: number; comment: string | null }>(
-                "select rating,comment from reviews where seller_id=$1 and reviewer_id=$2 limit 1", [listing.user_id, userId],
-              )
-            : [];
           const metric = stats[0];
           // One view per visitor and listing every 30 minutes; owners do not count.
           const countView = userId !== listing.user_id && firstInWindow(`view:${listing.id}:${viewerKey(request.headers, userId)}`, 30 * 60_000);

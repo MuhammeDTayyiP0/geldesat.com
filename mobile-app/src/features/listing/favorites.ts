@@ -15,15 +15,23 @@ export function useFavorites() {
 }
 
 export function useFavoriteIds(): Set<string> {
-  const { data } = useFavorites();
-  return useMemo(() => new Set((data ?? []).map((l) => l.id)), [data]);
+  const session = useSession();
+  const { data } = useQuery({
+    queryKey: keys.favoriteIds,
+    queryFn: listings.favoriteIds,
+    enabled: session.status === 'signedIn',
+    staleTime: 60_000,
+  });
+  return useMemo(() => new Set(data ?? []), [data]);
 }
 
 /**
- * Whether the listing is a favorite right now: from the favorites list when it
- * has loaded, otherwise from an open detail page (opened by id, slug or number).
+ * Whether the listing is a favorite right now: from the favoriteIds cache,
+ * full favorites list, or an open detail page (opened by id, slug or number).
  */
 function currentlyFavorite(listingId: string): boolean {
+  const ids = queryClient.getQueryData<string[]>(keys.favoriteIds);
+  if (ids) return ids.includes(listingId);
   const list = queryClient.getQueryData<Listing[]>(keys.favorites);
   if (list) return list.some((l) => l.id === listingId);
   for (const [, detail] of queryClient.getQueriesData<ListingDetail>({ queryKey: ['listing'] })) {
@@ -32,8 +40,14 @@ function currentlyFavorite(listingId: string): boolean {
   return false;
 }
 
-/** Set the favorite state everywhere it shows: the list and every detail page of this listing. */
+/** Set the favorite state everywhere it shows: favoriteIds, favorites list, and every detail page. */
 function showFavorite(listing: Listing, favorite: boolean) {
+  queryClient.setQueryData<string[]>(keys.favoriteIds, (ids) => {
+    if (!ids) return ids;
+    const has = ids.includes(listing.id);
+    if (favorite === has) return ids;
+    return favorite ? [listing.id, ...ids] : ids.filter((id) => id !== listing.id);
+  });
   queryClient.setQueryData<Listing[]>(keys.favorites, (list) => {
     if (!list) return list;
     const has = list.some((l) => l.id === listing.id);
@@ -53,7 +67,10 @@ export function useToggleFavorite() {
   const { mutate } = useMutation({
     mutationFn: (listing: Listing) => listings.toggleFavorite(listing.id),
     onMutate: async (listing) => {
-      await queryClient.cancelQueries({ queryKey: keys.favorites });
+      await Promise.all([
+        queryClient.cancelQueries({ queryKey: keys.favoriteIds }),
+        queryClient.cancelQueries({ queryKey: keys.favorites }),
+      ]);
       const wasFavorite = currentlyFavorite(listing.id);
       showFavorite(listing, !wasFavorite);
       void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);

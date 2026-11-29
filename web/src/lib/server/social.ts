@@ -185,16 +185,22 @@ export const unreadCount = createServerFn({ method: "GET" })
     void sweepMessageDigests().catch((err) => console.warn("[digest] sweep failed", err));
     const sql = await getSql();
     const [a, messages] = await Promise.all([
-      sql.query<{ n: number; role: string | null; banned_at: unknown; deletion_requested_at: unknown }>(
+      sql.query<{ n: number; role: string | null; banned_at: unknown; deletion_requested_at: unknown; deletion_purge_at: unknown }>(
         `select (select count(*)::int from notifications where user_id=$1 and read_at is null) as n,
-                p.role, p.banned_at, p.deletion_requested_at
+                p.role, p.banned_at, p.deletion_requested_at,
+                case when p.deletion_requested_at is not null then p.deletion_requested_at + interval '30 days' end as deletion_purge_at
          from profiles p where p.user_id=$1`,
         [context.userId],
       ),
       unreadMessageCount(sql, context.userId),
     ]);
     // `admin` rides along so the header needs no separate profile request.
-    return { notifications: a[0]?.n ?? 0, messages, admin: isActiveAdmin(a[0]) };
+    return {
+      notifications: a[0]?.n ?? 0,
+      messages,
+      admin: isActiveAdmin(a[0]),
+      deletionPurgeAt: a[0]?.deletion_purge_at ? asIso(a[0].deletion_purge_at) : null,
+    };
   });
 
 export const blockUser = createServerFn({ method: "POST" })

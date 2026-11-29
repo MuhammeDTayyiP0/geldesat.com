@@ -40,16 +40,10 @@ export default function DiscoverScreen() {
   useScrollToTop(listRef);
 
   const stats = useQuery({ queryKey: keys.stats, queryFn: catalog.stats, staleTime: 5 * 60_000 });
-  const urgent = useQuery({ queryKey: keys.rail('urgent'), queryFn: () => catalog.listings({ urgent: true, limit: 12 }) });
-  const featured = useQuery({ queryKey: keys.rail('featured'), queryFn: () => catalog.listings({ featured: true, limit: 12 }) });
-  const priceDropped = useQuery({
-    queryKey: keys.rail('priceDropped'),
-    queryFn: () => catalog.listings({ priceDropped: true, limit: 8 }),
-    enabled: fiyatDusenler,
-  });
+  const homeRails = useQuery({ queryKey: keys.homeRails, queryFn: catalog.homeRails, staleTime: 30_000 });
   const near = useQuery({
     queryKey: keys.rail(`city:${nearby.city}`),
-    queryFn: () => catalog.listings({ city: nearby.city ?? undefined, limit: 12 }),
+    queryFn: () => catalog.listings({ city: nearby.city ?? undefined, limit: 12, skipCount: true }),
     enabled: !!nearby.city,
   });
   const feed = useInfiniteQuery({
@@ -136,14 +130,14 @@ export default function DiscoverScreen() {
         <ListingRail
           title="Acil satılık"
           subtitle="Sahibi hızlı satmak istiyor"
-          items={urgent.data?.listings}
-          loading={urgent.isLoading}
+          items={homeRails.data?.urgent}
+          loading={homeRails.isLoading}
           onSeeAll={() => router.push({ pathname: '/sonuclar', params: { urgent: '1', title: 'Acil satılık' } })}
         />
         <ListingRail
           title="Vitrin"
-          items={featured.data?.listings}
-          loading={featured.isLoading}
+          items={homeRails.data?.featured}
+          loading={homeRails.isLoading}
           onSeeAll={() => router.push({ pathname: '/sonuclar', params: { featured: '1', title: 'Vitrin ilanları' } })}
         />
       </View>
@@ -164,11 +158,11 @@ export default function DiscoverScreen() {
       {sections.includes('hero') ? null : searchBox}
       {sections.map((name) => blocks[name] ?? null)}
 
-      {fiyatDusenler && priceDropped.data?.listings?.length ? (
+      {fiyatDusenler && homeRails.data?.priceDropped?.length ? (
         <ListingRail
           title="Fiyatı düşenler"
           subtitle="Yakın zamanda indirime giren ilanlar"
-          items={priceDropped.data.listings}
+          items={homeRails.data.priceDropped}
           onSeeAll={() => router.push({ pathname: '/sonuclar', params: { priceDropped: '1', title: 'Fiyatı düşenler' } })}
         />
       ) : null}

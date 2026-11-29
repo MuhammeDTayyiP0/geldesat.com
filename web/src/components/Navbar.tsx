@@ -94,7 +94,7 @@ export function Navbar({ className }: NavbarProps) {
   // SSE ve unread yükleyici
   useEffect(() => {
     if (!user) {
-      setUnread({ messages: 0, notifications: 0 });
+      setUnread({ messages: 0, notifications: 0, deletionPurgeAt: null });
       setAdmin(false);
       return;
     }
@@ -102,7 +102,7 @@ export function Navbar({ className }: NavbarProps) {
     function fetchStats() {
       unreadCount()
         .then((c) => {
-          setUnread({ messages: c.messages, notifications: c.notifications });
+          setUnread({ messages: c.messages, notifications: c.notifications, deletionPurgeAt: c.deletionPurgeAt ?? null });
           setAdmin(c.admin);
         })
         .catch(() => undefined);

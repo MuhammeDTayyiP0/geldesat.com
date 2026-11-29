@@ -4,7 +4,7 @@ import { authMiddleware } from "@/lib/auth/middleware";
 import { getSessionUser } from "@/lib/auth/verify.server";
 import { getSql, type Sql } from "@/lib/db";
 import { asIso, num } from "@/lib/utils";
-import { ensureProfile, notify, rateLimit } from "./helpers";
+import { ensureProfile, notify, notifyMany, rateLimit } from "./helpers";
 
 type QuerySql = Pick<Sql, "query">;
 
@@ -140,16 +140,14 @@ export async function notifySellerFollowers(
     [listing.userId],
   );
   if (!followers.length) return 0;
-  await Promise.allSettled(
-    followers.map(({ follower_id }) =>
-      notify(
-        follower_id,
-        "listing",
-        `${listing.sellerName} yeni ilan yayınladı`,
-        listing.title,
-        `/ilan/${listing.slug}`,
-      ),
-    ),
+  await notifyMany(
+    followers.map(({ follower_id }) => ({
+      userId: follower_id,
+      type: "listing",
+      title: `${listing.sellerName} yeni ilan yayınladı`,
+      body: listing.title,
+      link: `/ilan/${listing.slug}`,
+    })),
   );
   return followers.length;
 }

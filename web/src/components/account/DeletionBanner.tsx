@@ -1,37 +1,27 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { errorText } from "@/lib/error-text";
 import { useRouter } from "@tanstack/react-router";
 import { toast } from "sonner";
 import { useCurrentUserState } from "@/lib/auth/use-current-user";
-import { getDeletionStatus, restoreMyAccount } from "@/lib/server/settings";
+import { restoreMyAccount } from "@/lib/server/settings";
+import { setUnread, useUnread } from "@/lib/unread-store";
 import { Button } from "@/components/ui/button";
 
 /** Shown to a signed-in user whose account is in the 30-day deletion grace period. */
 export function DeletionBanner() {
   const { user } = useCurrentUserState();
+  const { deletionPurgeAt } = useUnread();
   const router = useRouter();
-  const [purgeAt, setPurgeAt] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
-  useEffect(() => {
-    if (!user) return setPurgeAt(null);
-    let alive = true;
-    getDeletionStatus()
-      .then((s) => alive && setPurgeAt(s.purgeAt))
-      .catch(() => undefined);
-    return () => {
-      alive = false;
-    };
-  }, [user]);
-
-  if (!purgeAt) return null;
-  const date = new Date(purgeAt).toLocaleDateString("tr-TR", { day: "numeric", month: "long", year: "numeric" });
+  if (!user || !deletionPurgeAt) return null;
+  const date = new Date(deletionPurgeAt).toLocaleDateString("tr-TR", { day: "numeric", month: "long", year: "numeric" });
 
   async function restore() {
     setBusy(true);
     try {
       await restoreMyAccount();
-      setPurgeAt(null);
+      setUnread((prev) => ({ ...prev, deletionPurgeAt: null }));
       toast.success("Hesabınız geri alındı. İlanlarınız eski durumuna döndü.");
       await router.invalidate();
     } catch (err) {

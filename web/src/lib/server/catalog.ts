@@ -62,6 +62,7 @@ const Filters = z.object({
   priceDropped: z.boolean().optional(),
   userId: z.string().optional(),
   storeId: z.string().optional(),
+  skipCount: z.boolean().optional(),
 });
 
 /**
@@ -210,9 +211,21 @@ export async function searchListings(f: SearchFilters): Promise<{
     distanceSelect = `, ${haversine} as distance_km`;
     distanceOrderExpr = haversine;
     if (typeof f.maxDistanceKm === "number" && Number.isFinite(f.maxDistanceKm) && f.maxDistanceKm > 0) {
-      params.push(Math.min(500, f.maxDistanceKm));
+      const clampedKm = Math.min(500, f.maxDistanceKm);
+      // Bounding-box pre-filter lets Postgres use listings_active_lat_lng_idx before exact Haversine.
+      const dLat = clampedKm / 111.0 + 0.01;
+      const cosLat = Math.max(0.05, Math.abs(Math.cos(((f.nearLat ?? 0) * Math.PI) / 180)));
+      const dLng = clampedKm / (111.0 * cosLat) + 0.01;
+      params.push((f.nearLat ?? 0) - dLat, (f.nearLat ?? 0) + dLat, (f.nearLng ?? 0) - dLng, (f.nearLng ?? 0) + dLng);
+      const minLatP = `$${params.length - 3}`;
+      const maxLatP = `$${params.length - 2}`;
+      const minLngP = `$${params.length - 1}`;
+      const maxLngP = `$${params.length}`;
+      params.push(clampedKm);
       const kmP = `$${params.length}`;
-      conds.push(`l.lat is not null and l.lng is not null and ${haversine} <= ${kmP}`);
+      conds.push(
+        `l.lat is not null and l.lng is not null and l.lat between ${minLatP} and ${maxLatP} and l.lng between ${minLngP} and ${maxLngP} and ${haversine} <= ${kmP}`,
+      );
     }
   }
   const finalWhere = conds.length ? `where ${conds.join(" and ")}` : "";
@@ -371,9 +384,14 @@ export const searchCatalogWithContext = createServerFn({ method: "POST" })
     return { result, inferredCategorySlug };
   });
 
+const cacheResetters: Array<() => void> = [];
+
 /** Memoize a server-side read for `ttlMs` (per process); failures are not kept. */
 function cached<T>(ttlMs: number, load: () => Promise<T>): () => Promise<T> {
   let entry: { expiresAt: number; promise: Promise<T> } | null = null;
+  cacheResetters.push(() => {
+    entry = null;
+  });
   return () => {
     if (entry && Date.now() < entry.expiresAt) return entry.promise;
     const next = {
@@ -478,8 +496,13 @@ export const autocompleteSuggestions = createServerFn({ method: "POST" })
     return { categories, cities, listing };
   });
 
-/** Live listings per city, for the map and the city list. */
-export const mapCityCounts = createServerFn({ method: "GET" }).handler(async () => {
+/** Clear in-process catalog caches (home rails, home stats, city counts, site settings). */
+export function clearCatalogCache(): void {
+  for (const reset of cacheResetters) reset();
+  _settingsCache = null;
+}
+
+const loadMapCityCounts = cached(60_000, async () => {
   const sql = await getSql();
   const rows = await sql.query<{ city: string; n: number }>(
     `select l.city, count(*)::int as n from listings l
@@ -488,6 +511,9 @@ export const mapCityCounts = createServerFn({ method: "GET" }).handler(async () 
   );
   return rows.map((r) => ({ city: r.city, n: num(r.n) }));
 });
+
+/** Live listings per city, for the map and the city list (cached 60s). */
+export const mapCityCounts = createServerFn({ method: "GET" }).handler(() => loadMapCityCounts());
 
 const BoundsInput = z.object({
   north: z.number().min(-90).max(90),
@@ -656,7 +682,7 @@ export const getListing = createServerFn({ method: "POST" })
     const [tree, history, similarNarrow, seller, responseStats, reviewRows, attrDefs] = await Promise.all([
       getCategoryTree(),
       sql.query<{ price: string | number; recorded_at: string }>(
-        "select price, recorded_at from price_history where listing_id = $1 order by recorded_at asc",
+        "select price, recorded_at from price_history where listing_id = $1 order by recorded_at asc limit 50",
         [listing.id],
       ),
       similarOf(true),
@@ -845,52 +871,53 @@ export const getCategoryPriceStats = createServerFn({ method: "POST" })
     const ids = await subtreeIds(data.categoryId);
     if (!ids.length) return null;
     const currency = data.currency ?? "TRY";
-    const queryStats = async (cityFilter?: string) => {
-      const params: unknown[] = [ids, currency];
-      let cityCond = "";
-      if (cityFilter) {
-        params.push(cityFilter);
-        cityCond = `and l.city = $${params.length}`;
-      }
-      const rows = await sql.query<{ count: number; p25: number | null; median: number | null; p75: number | null }>(
-        `select count(*)::int as count,
-                percentile_cont(0.25) within group (order by l.price)::float8 as p25,
-                percentile_cont(0.5) within group (order by l.price)::float8 as median,
-                percentile_cont(0.75) within group (order by l.price)::float8 as p75
-         from listings l
-         where l.status = 'ACTIVE'
-           and (l.expires_at is null or l.expires_at > now())
-           and l.category_id = any($1::text[])
-           and l.currency = $2
-           and l.price > 0
-           ${cityCond}`,
-        params,
-      );
-      return rows[0];
-    };
     const cityTrim = data.city?.trim() || "";
-    if (cityTrim) {
-      const cityStats = await queryStats(cityTrim);
-      if (cityStats && cityStats.count >= 3 && cityStats.p25 != null && cityStats.median != null && cityStats.p75 != null) {
-        return {
-          count: cityStats.count,
-          p25: Math.round(cityStats.p25),
-          median: Math.round(cityStats.median),
-          p75: Math.round(cityStats.p75),
-          currency,
-          cityScoped: true,
-        };
-      }
+    const rows = await sql.query<{
+      all_count: number;
+      all_p25: number | null;
+      all_median: number | null;
+      all_p75: number | null;
+      city_count: number;
+      city_p25: number | null;
+      city_median: number | null;
+      city_p75: number | null;
+    }>(
+      `select count(*)::int as all_count,
+              percentile_cont(0.25) within group (order by l.price)::float8 as all_p25,
+              percentile_cont(0.5) within group (order by l.price)::float8 as all_median,
+              percentile_cont(0.75) within group (order by l.price)::float8 as all_p75,
+              count(*) filter (where $3 <> '' and l.city = $3)::int as city_count,
+              percentile_cont(0.25) within group (order by l.price) filter (where $3 <> '' and l.city = $3)::float8 as city_p25,
+              percentile_cont(0.5) within group (order by l.price) filter (where $3 <> '' and l.city = $3)::float8 as city_median,
+              percentile_cont(0.75) within group (order by l.price) filter (where $3 <> '' and l.city = $3)::float8 as city_p75
+       from listings l
+       where l.status = 'ACTIVE'
+         and (l.expires_at is null or l.expires_at > now())
+         and l.category_id = any($1::text[])
+         and l.currency = $2
+         and l.price > 0`,
+      [ids, currency, cityTrim],
+    );
+    const r = rows[0];
+    if (!r) return null;
+    if (cityTrim && r.city_count >= 3 && r.city_p25 != null && r.city_median != null && r.city_p75 != null) {
+      return {
+        count: r.city_count,
+        p25: Math.round(r.city_p25),
+        median: Math.round(r.city_median),
+        p75: Math.round(r.city_p75),
+        currency,
+        cityScoped: true,
+      };
     }
-    const national = await queryStats();
-    if (!national || national.count < 3 || national.p25 == null || national.median == null || national.p75 == null) {
+    if (r.all_count < 3 || r.all_p25 == null || r.all_median == null || r.all_p75 == null) {
       return null;
     }
     return {
-      count: national.count,
-      p25: Math.round(national.p25),
-      median: Math.round(national.median),
-      p75: Math.round(national.p75),
+      count: r.all_count,
+      p25: Math.round(r.all_p25),
+      median: Math.round(r.all_median),
+      p75: Math.round(r.all_p75),
       currency,
       cityScoped: false,
     };

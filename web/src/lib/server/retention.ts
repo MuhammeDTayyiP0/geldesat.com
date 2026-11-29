@@ -113,12 +113,16 @@ export async function sweepRetention(force = false): Promise<void> {
       // Files of OTA updates nothing refers to any more; recent ones stay for a possible rollback.
       await sql
         .query(
-          `delete from ota_assets a
-           where a.created_at < now() - interval '30 days'
-             and not exists (
-               select 1 from ota_updates u
-               where u.launch_asset ->> 'hash' = a.hash or u.assets @> jsonb_build_array(jsonb_build_object('hash', a.hash))
-             )`,
+          `delete from ota_assets
+           where hash in (
+             select a.hash from ota_assets a
+             where a.created_at < now() - interval '30 days'
+               and not exists (
+                 select 1 from ota_updates u
+                 where u.launch_asset ->> 'hash' = a.hash or u.assets @> jsonb_build_array(jsonb_build_object('hash', a.hash))
+               )
+             limit 500
+           )`,
         )
         .catch((err) => console.error("[retention] ota asset cleanup failed", err));
       const due = await sql.query<{ user_id: string }>(
@@ -134,8 +138,23 @@ export async function sweepRetention(force = false): Promise<void> {
           console.error("[retention] account purge failed", user_id, err);
         }
       }
-      await sql.query("delete from conversations where purge_after is not null and purge_after < now()");
-      await sql.query("delete from client_errors where created_at < now() - interval '30 days'");
+      await sql.query(
+        `delete from conversations where id in (
+           select id from conversations where purge_after is not null and purge_after < now() limit 500
+         )`,
+      );
+      await sql.query(
+        `delete from client_errors where id in (
+           select id from client_errors where created_at < now() - interval '30 days' limit 1000
+         )`,
+      );
+      await sql
+        .query(
+          `delete from "session" where id in (
+             select id from "session" where "expiresAt" < now() - interval '1 day' limit 1000
+           )`,
+        )
+        .catch(() => undefined);
     });
   } finally {
     running = false;

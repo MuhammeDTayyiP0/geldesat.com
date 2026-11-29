@@ -6,12 +6,11 @@ export const Route = createFileRoute("/api/chat/image/$id")({
   server: {
     handlers: {
       /** A chat photo, only for the two people in that chat and admins reviewing a report. */
-      GET: async ({ params }) => {
+      GET: async ({ params, request }) => {
         const user = await getSessionUser();
         if (!user) return new Response(null, { status: 401 });
-        const sql = await getSql();
-        const rows = await sql.query<{ mime_type: string; data: Buffer }>(
-          `select i.mime_type, i.data from chat_images i join conversations cv on cv.id = i.conversation_id
+        const etag = `"chat-${params.id}"`;
+        const authWhere = `from chat_images i join conversations cv on cv.id = i.conversation_id
            where i.id = $1 and (
              (
                (cv.buyer_id = $2 or cv.seller_id = $2)
@@ -30,7 +29,22 @@ export const Route = createFileRoute("/api/chat/image/$id")({
                  and p.banned_at is null
                  and p.deletion_requested_at is null
              )
-           )`,
+           )`;
+        const sql = await getSql();
+        if (request.headers.get("if-none-match") === etag) {
+          const ok = await sql.query(`select 1 ${authWhere}`, [params.id, user.id]);
+          if (!ok[0]) return new Response(null, { status: 404, headers: { "Cache-Control": "private, no-store" } });
+          return new Response(null, {
+            status: 304,
+            headers: {
+              "Cache-Control": "private, no-cache, must-revalidate",
+              "X-Content-Type-Options": "nosniff",
+              ETag: etag,
+            },
+          });
+        }
+        const rows = await sql.query<{ mime_type: string; data: Buffer }>(
+          `select i.mime_type, i.data ${authWhere}`,
           [params.id, user.id],
         );
         if (!rows[0]) return new Response(null, { status: 404, headers: { "Cache-Control": "private, no-store" } });
@@ -42,6 +56,7 @@ export const Route = createFileRoute("/api/chat/image/$id")({
             "Content-Length": String(bytes.byteLength),
             "Cache-Control": "private, no-cache, must-revalidate",
             "X-Content-Type-Options": "nosniff",
+            ETag: etag,
           },
         });
       },

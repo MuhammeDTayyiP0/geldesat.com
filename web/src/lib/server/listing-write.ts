@@ -4,12 +4,14 @@ import { maxActiveListingsFor } from "@/lib/account-type";
 import { cleanAttrs, type AttrValues } from "@/lib/listing-attrs";
 import { needsReReview, sameAttrs } from "@/lib/listing-status";
 import { asJson, formatPrice, listingSlug, newId, num } from "@/lib/utils";
-import { inheritedAttributes, ensureProfile, isActiveAdmin, rateLimit, assertImages, notify, normalizeTrPhone } from "./helpers";
+import { inheritedAttributes, ensureProfile, isActiveAdmin, rateLimit, assertImages, notify, notifyMany, normalizeTrPhone } from "./helpers";
 import { deleteUnusedListingImages } from "./upload.server";
 import { getAppConfig } from "./config";
 import { audit } from "./admin/common";
 import { notifySellerFollowers } from "./follows";
 import { notifyMatchingSavedSearches } from "./saved-searches";
+import { categoryPath, getCategoryTree } from "./category-cache";
+import { clearCatalogCache } from "./catalog";
 
 export const ListingInput = z.object({
   id: z.string().optional(),
@@ -99,17 +101,12 @@ export async function saveListingRecord(userId: string, data: ListingInputData) 
     }
   }
 
-  const photoNeed = await sql.query<{ id: string }>(
-    `with recursive chain as (
-       select id, parent_id from categories where id = $1
-       union all
-       select c.id, c.parent_id from categories c join chain ch on ch.parent_id = c.id
-     ) select id from chain where id in ('emlak','vasita')`,
-    [data.categoryId],
-  );
-  if (photoNeed.length && !data.images.length) throw new Error("Emlak ve vasıta ilanlarında en az 1 fotoğraf zorunludur.");
-  const cat = await sql.query<{ id: string; slug: string }>("select id, slug from categories where id = $1", [data.categoryId]);
-  if (!cat[0]) throw new Error("Kategori bulunamadı");
+  const tree = await getCategoryTree();
+  const cat = tree.byId.get(data.categoryId);
+  if (!cat) throw new Error("Kategori bulunamadı");
+  const catPath = categoryPath(tree, data.categoryId);
+  const needsPhoto = catPath.some((c) => c.id === "emlak" || c.id === "vasita");
+  if (needsPhoto && !data.images.length) throw new Error("Emlak ve vasıta ilanlarında en az 1 fotoğraf zorunludur.");
   const attrRules = await inheritedAttributes(data.categoryId);
   const attrs = cleanAttrs(data.attrs, attrRules, asJson<AttrValues>(existing?.attrs, {}));
   for (const attr of attrRules.filter((item) => item.required)) {
@@ -196,20 +193,19 @@ export async function saveListingRecord(userId: string, data: ListingInputData) 
           [data.id, ownerId],
         )
         .then((favs) =>
-          Promise.allSettled(
-            favs.map(({ user_id: uid }) =>
-              notify(
-                uid,
-                "favorite",
-                "Favori ilanınızda fiyat düştü",
-                `${data.title} — ${formatPrice(data.price, txResult.nextCurrency)}`,
-                `/ilan/${txResult.slug}`,
-              ),
-            ),
+          notifyMany(
+            favs.map(({ user_id: uid }) => ({
+              userId: uid,
+              type: "favorite",
+              title: "Favori ilanınızda fiyat düştü",
+              body: `${data.title} — ${formatPrice(data.price, txResult.nextCurrency)}`,
+              link: `/ilan/${txResult.slug}`,
+            })),
           ),
         )
         .catch((err) => console.warn("[listing-write] price drop notify failed", err));
     }
+    clearCatalogCache();
     return { id: data.id, slug: txResult.slug, status: txResult.nextStatus };
   }
 
@@ -272,13 +268,14 @@ export async function saveListingRecord(userId: string, data: ListingInputData) 
     throw error;
   });
   if (typeof status === "object") return status.winner;
+  clearCatalogCache();
   if (status === "ACTIVE") {
     void notifyMatchingSavedSearches(sql, {
       id,
       title: data.title,
       slug,
       userId,
-      categorySlug: cat[0].slug,
+      categorySlug: cat.slug,
       city: data.city || null,
       district: data.district || null,
       price: data.price,

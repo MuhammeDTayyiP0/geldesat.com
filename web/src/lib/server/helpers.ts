@@ -237,27 +237,6 @@ export async function ensureProfile(
 ) {
   const sql = await getSql();
 
-  // If seed info is missing, try to resolve from the Better Auth "user" table
-  let resolvedName = seed?.name?.trim();
-  let resolvedEmail = seed?.email?.trim();
-  let resolvedImage = seed?.image ?? null;
-
-  if (!resolvedName || !resolvedEmail) {
-    try {
-      const uRows = await sql.query<{ name?: string | null; email?: string | null; image?: string | null }>(
-        'select name, email, image from "user" where id = $1 limit 1',
-        [userId],
-      );
-      if (uRows[0]) {
-        if (!resolvedName && uRows[0].name) resolvedName = uRows[0].name.trim();
-        if (!resolvedEmail && uRows[0].email) resolvedEmail = uRows[0].email.trim();
-        if (!resolvedImage && uRows[0].image) resolvedImage = uRows[0].image;
-      }
-    } catch {
-      // "user" table might not exist in un-migrated dev environments
-    }
-  }
-
   const existing = await sql.query<{
     user_id: string;
     role: string;
@@ -268,40 +247,109 @@ export async function ensureProfile(
     "select user_id, role, display_name, banned_at, deletion_requested_at from profiles where user_id = $1",
     [userId],
   );
+
+  const seedName = seed?.name?.trim();
+  const seedEmail = seed?.email?.trim();
+  const seedImage = seed?.image ?? null;
+  const adminEmails = bootstrapAdminEmails();
+
   if (existing[0]) {
-    // If the profile exists but display_name is the generic fallback "Üye" (or empty),
-    // and we now have a real registered name, automatically update the profile!
-    if (
+    const needsDisplayName =
       (!existing[0].display_name || existing[0].display_name === "Üye") &&
-      resolvedName &&
-      resolvedName !== "Üye"
-    ) {
-      await sql.query("update profiles set display_name = $1 where user_id = $2", [resolvedName, userId]);
-      existing[0].display_name = resolvedName;
-    }
-    if (
+      (!seedName || seedName === "Üye");
+    const mightPromoteAdmin =
       existing[0].role !== "ADMIN" &&
       !existing[0].banned_at &&
       !existing[0].deletion_requested_at &&
-      (await isBootstrapAdmin(sql, userId))
-    ) {
+      adminEmails.size > 0;
+
+    let resolvedName = seedName;
+    let isBootAdmin = false;
+
+    if (needsDisplayName || mightPromoteAdmin) {
+      try {
+        const uRows = await sql.query<{
+          name?: string | null;
+          email?: string | null;
+          emailVerified?: boolean | null;
+        }>('select name, email, "emailVerified" from "user" where id = $1 limit 1', [userId]);
+        if (uRows[0]) {
+          if (!resolvedName && uRows[0].name) resolvedName = uRows[0].name.trim();
+          const email = uRows[0].email?.trim().toLowerCase();
+          isBootAdmin = Boolean(uRows[0].emailVerified && email && adminEmails.has(email));
+        }
+      } catch {
+        // "user" table might not exist in un-migrated dev environments
+      }
+    }
+
+    const updateName =
+      (!existing[0].display_name || existing[0].display_name === "Üye") &&
+      resolvedName &&
+      resolvedName !== "Üye"
+        ? resolvedName
+        : null;
+    const promote = mightPromoteAdmin && isBootAdmin;
+
+    if (updateName && promote) {
+      await sql.query("update profiles set display_name = $1, role = 'ADMIN' where user_id = $2", [updateName, userId]);
+      existing[0].display_name = updateName;
+      existing[0].role = "ADMIN";
+    } else if (updateName) {
+      await sql.query("update profiles set display_name = $1 where user_id = $2", [updateName, userId]);
+      existing[0].display_name = updateName;
+    } else if (promote) {
       await sql.query("update profiles set role = 'ADMIN' where user_id = $1", [userId]);
       existing[0].role = "ADMIN";
     }
     return existing[0];
   }
 
-  const role = (await isBootstrapAdmin(sql, userId)) ? "ADMIN" : "USER";
+  let resolvedName = seedName;
+  let resolvedEmail = seedEmail;
+  let resolvedImage = seedImage;
+  let isBootAdmin = false;
+
+  if (!resolvedName || !resolvedEmail || adminEmails.size > 0) {
+    try {
+      const uRows = await sql.query<{
+        name?: string | null;
+        email?: string | null;
+        image?: string | null;
+        emailVerified?: boolean | null;
+      }>('select name, email, image, "emailVerified" from "user" where id = $1 limit 1', [userId]);
+      if (uRows[0]) {
+        if (!resolvedName && uRows[0].name) resolvedName = uRows[0].name.trim();
+        if (!resolvedEmail && uRows[0].email) resolvedEmail = uRows[0].email.trim();
+        if (!resolvedImage && uRows[0].image) resolvedImage = uRows[0].image;
+        const email = uRows[0].email?.trim().toLowerCase();
+        isBootAdmin = Boolean(uRows[0].emailVerified && email && adminEmails.has(email));
+      }
+    } catch {
+      // "user" table might not exist in un-migrated dev environments
+    }
+  }
+
+  const role = isBootAdmin ? "ADMIN" : "USER";
   const name = resolvedName || resolvedEmail?.split("@")[0] || "Üye";
   // The sign-up form accepts any `image` URL; a public profile must not load it
   // (unreviewed picture, visitors' IPs sent elsewhere). Only Google's photos pass.
   const avatar = resolvedImage && /^https:\/\/[a-z0-9-]+\.googleusercontent\.com\//.test(resolvedImage) ? resolvedImage : null;
-  await sql.query(
+  const inserted = await sql.query<{
+    user_id: string;
+    role: string;
+    display_name: string;
+    banned_at: unknown;
+    deletion_requested_at: unknown;
+  }>(
     `insert into profiles (user_id, display_name, avatar_url, role, terms_accepted_at, terms_version)
      values ($1, $2, $3, $4, now(), $5)
-     on conflict (user_id) do nothing`,
+     on conflict (user_id) do nothing
+     returning user_id, role, display_name, banned_at, deletion_requested_at`,
     [userId, name, avatar, role, TERMS_VERSION],
   );
+  if (inserted[0]) return inserted[0];
+
   const row = await sql.query<{
     user_id: string;
     role: string;
@@ -348,31 +396,78 @@ export const LIVE_PUSH_TOKEN = `exists (
   where s."userId" = t.user_id and s."expiresAt" > now() and (t.session_id is null or s.id = t.session_id)
 )`;
 
-export async function notify(userId: string, type: string, title: string, body: string, link: string) {
-  const sql = await getSql();
-  // Respect the recipient's notification settings (missing types/keys mean "on").
-  const prefRows = await sql.query<{ notify_prefs: unknown; user_prefs: unknown }>(
-    "select notify_prefs, user_prefs from profiles where user_id=$1",
-    [userId],
-  );
-  const prefs = resolveNotifyPrefs(asJson(prefRows[0]?.notify_prefs, {}));
-  const channel = (prefs as Record<string, NotifyChannelPrefs | undefined>)[type] ?? { inapp: true, push: true };
+export type NotifyItem = {
+  userId: string;
+  type: string;
+  title: string;
+  body: string;
+  link: string;
+};
 
-  if (channel.inapp) {
+export async function notify(userId: string, type: string, title: string, body: string, link: string) {
+  await notifyMany([{ userId, type, title, body, link }]);
+}
+
+/**
+ * Send in-app + push notifications to many recipients in batched SQL & Expo
+ * requests, preserving per-user notification preferences, quiet hours, and
+ * instant SSE delivery without N+1 queries.
+ */
+export async function notifyMany(items: readonly NotifyItem[]): Promise<void> {
+  if (!items.length) return;
+  const sql = await getSql();
+  const userIds = [...new Set(items.map((item) => item.userId))];
+  const prefRows = await sql.query<{ user_id: string; notify_prefs: unknown; user_prefs: unknown }>(
+    "select user_id, notify_prefs, user_prefs from profiles where user_id = any($1::text[])",
+    [userIds],
+  );
+  const prefByUser = new Map(prefRows.map((row) => [row.user_id, row]));
+
+  const inappIds: string[] = [];
+  const inappUsers: string[] = [];
+  const inappTypes: string[] = [];
+  const inappTitles: string[] = [];
+  const inappBodies: string[] = [];
+  const inappLinks: string[] = [];
+  const pushItems: NotifyItem[] = [];
+
+  for (const item of items) {
+    const row = prefByUser.get(item.userId);
+    const prefs = resolveNotifyPrefs(asJson(row?.notify_prefs, {}));
+    const channel = (prefs as Record<string, NotifyChannelPrefs | undefined>)[item.type] ?? { inapp: true, push: true };
+
+    if (channel.inapp) {
+      inappIds.push(`ntf_${crypto.randomUUID().slice(0, 12)}`);
+      inappUsers.push(item.userId);
+      inappTypes.push(item.type);
+      inappTitles.push(item.title);
+      inappBodies.push(item.body);
+      inappLinks.push(item.link);
+    }
+    if (channel.push) {
+      const userPrefs = resolveUserPrefs(asJson(row?.user_prefs, {}));
+      if (!isInQuietHours(userPrefs.quiet_hours)) {
+        pushItems.push(item);
+      }
+    }
+  }
+
+  if (inappIds.length) {
     await sql.query(
       `insert into notifications (id, user_id, type, title, body, link)
-       values ($1, $2, $3, $4, $5, $6)`,
-      [`ntf_${crypto.randomUUID().slice(0, 12)}`, userId, type, title, body, link],
+       select * from unnest($1::text[], $2::text[], $3::text[], $4::text[], $5::text[], $6::text[])`,
+      [inappIds, inappUsers, inappTypes, inappTitles, inappBodies, inappLinks],
     );
-    broadcastUserInbox(userId, { type: "notification" });
+    for (const uid of new Set(inappUsers)) {
+      broadcastUserInbox(uid, { type: "notification" });
+    }
   }
-  if (!channel.push) return;
-  const userPrefs = resolveUserPrefs(asJson(prefRows[0]?.user_prefs, {}));
-  if (isInQuietHours(userPrefs.quiet_hours)) return;
 
-  // Push delivery is best effort and runs after the answer: a slow or broken Expo
-  // must neither fail nor delay the action that created the notification.
-  void sendPush(sql, userId, title, body, link);
+  if (pushItems.length) {
+    // Push delivery is best effort and runs after the answer: a slow or broken Expo
+    // must neither fail nor delay the action that created the notification.
+    void sendPushMany(sql, pushItems);
+  }
 }
 
 const ALLOWED_UPLOAD_PATH = /^\/uploads\/[-a-zA-Z0-9_.]+\.(webp|jpg|jpeg|png)$/i;
@@ -598,50 +693,116 @@ export async function appBadgeCount(sql: QuerySql, userId: string): Promise<numb
   return rows[0]?.n ?? 0;
 }
 
-async function sendPush(sql: QuerySql, userId: string, title: string, body: string, link: string): Promise<void> {
+async function appBadgeCountsForUsers(sql: QuerySql, userIds: string[]): Promise<Map<string, number>> {
+  const result = new Map<string, number>();
+  if (!userIds.length) return result;
+  if (userIds.length === 1) {
+    result.set(userIds[0], await appBadgeCount(sql, userIds[0]));
+    return result;
+  }
+  const [notifRows, msgRows] = await Promise.all([
+    sql.query<{ user_id: string; n: number }>(
+      `select user_id, count(*)::int as n
+       from notifications
+       where user_id = any($1::text[]) and read_at is null and type <> 'message'
+       group by user_id`,
+      [userIds],
+    ),
+    sql.query<{ user_id: string; n: number }>(
+      `select u.user_id, count(*)::int as n
+       from unnest($1::text[]) as u(user_id)
+       join conversations cv on cv.buyer_id = u.user_id or cv.seller_id = u.user_id
+       join messages m on m.conversation_id = cv.id
+       where m.read_at is null
+         and m.sender_id <> u.user_id
+         and (case when cv.buyer_id = u.user_id then cv.buyer_hidden_at else cv.seller_hidden_at end) is null
+         and (case when cv.buyer_id = u.user_id then cv.buyer_archived_at else cv.seller_archived_at end) is null
+       group by u.user_id`,
+      [userIds],
+    ),
+  ]);
+  for (const r of notifRows) result.set(r.user_id, (result.get(r.user_id) ?? 0) + r.n);
+  for (const r of msgRows) result.set(r.user_id, (result.get(r.user_id) ?? 0) + r.n);
+  return result;
+}
+
+async function sendPushMany(sql: QuerySql, items: readonly NotifyItem[]): Promise<void> {
   try {
-    const devices = await sql.query<{ token: string }>(
-      `select t.token from mobile_push_tokens t where t.user_id=$1 and ${LIVE_PUSH_TOKEN}`,
-      [userId],
+    const pushUserIds = [...new Set(items.map((i) => i.userId))];
+    const devices = await sql.query<{ user_id: string; token: string }>(
+      `select t.user_id, t.token
+       from mobile_push_tokens t
+       where t.user_id = any($1::text[]) and ${LIVE_PUSH_TOKEN}`,
+      [pushUserIds],
     );
-    if (devices.length) {
-      // App icon badge: unread bell notifications plus unread chat messages.
-      const badge = await appBadgeCount(sql, userId);
-      for (let i = 0; i < devices.length; i += 100) {
-        const chunk = devices.slice(i, i + 100);
-        const response = await fetch("https://exp.host/--/api/v2/push/send", {
-          method: "POST",
-          headers: { "Content-Type": "application/json", Accept: "application/json" },
-          body: JSON.stringify(
-            chunk.map(({ token }) => ({
-              to: token,
-              title,
-              body,
-              sound: "default",
-              badge,
-              data: { link },
-              channelId: "default",
-            })),
-          ),
-          signal: AbortSignal.timeout(10_000),
-        });
-        if (!response.ok) {
-          console.warn(`[push] Expo returned ${response.status}`);
-          continue;
-        }
-        const tickets = (await response.json().catch(() => null)) as {
-          data?: Array<{ status?: string; details?: { error?: string } }>;
-        } | null;
-        const staleTokens = chunk.filter(
-          (_, index) =>
-            tickets?.data?.[index]?.status === "error" && tickets.data[index]?.details?.error === "DeviceNotRegistered",
-        );
-        if (staleTokens.length) {
-          await Promise.all(
-            staleTokens.map(({ token }) => sql.query("delete from mobile_push_tokens where token=$1", [token])),
-          );
-        }
+    if (!devices.length) return;
+
+    const tokensByUser = new Map<string, string[]>();
+    for (const d of devices) {
+      const arr = tokensByUser.get(d.user_id);
+      if (arr) {
+        if (arr.length < 20) arr.push(d.token);
+      } else {
+        tokensByUser.set(d.user_id, [d.token]);
       }
+    }
+
+    const activeUserIds = [...tokensByUser.keys()];
+    const badges = await appBadgeCountsForUsers(sql, activeUserIds);
+    const messages: Array<{
+      to: string;
+      title: string;
+      body: string;
+      sound: string;
+      badge: number;
+      data: { link: string };
+      channelId: string;
+    }> = [];
+
+    for (const item of items) {
+      const tokens = tokensByUser.get(item.userId);
+      if (!tokens?.length) continue;
+      const badge = badges.get(item.userId) ?? 0;
+      for (const token of tokens) {
+        messages.push({
+          to: token,
+          title: item.title,
+          body: item.body,
+          sound: "default",
+          badge,
+          data: { link: item.link },
+          channelId: "default",
+        });
+      }
+    }
+
+    const staleTokens: string[] = [];
+    for (let i = 0; i < messages.length; i += 100) {
+      const chunk = messages.slice(i, i + 100);
+      const response = await fetch("https://exp.host/--/api/v2/push/send", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Accept: "application/json" },
+        body: JSON.stringify(chunk),
+        signal: AbortSignal.timeout(10_000),
+      });
+      if (!response.ok) {
+        console.warn(`[push] Expo returned ${response.status}`);
+        continue;
+      }
+      const tickets = (await response.json().catch(() => null)) as {
+        data?: Array<{ status?: string; details?: { error?: string } }>;
+      } | null;
+      chunk.forEach((msg, index) => {
+        if (tickets?.data?.[index]?.status === "error" && tickets.data[index]?.details?.error === "DeviceNotRegistered") {
+          staleTokens.push(msg.to);
+        }
+      });
+    }
+
+    if (staleTokens.length) {
+      await sql.query("delete from mobile_push_tokens where token = any($1::text[])", [
+        [...new Set(staleTokens)],
+      ]);
     }
   } catch (error) {
     console.warn("[push] Notification delivery failed", error instanceof Error ? error.message : "unknown error");

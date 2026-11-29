@@ -24,8 +24,8 @@ import { toast } from "sonner";
 import { NotFound } from "@/components/common/NotFound";
 import { buildListingSeo, isListingIndexable, jsonLd } from "@/lib/seo";
 import { getListing, incrementView } from "@/lib/server/catalog";
-import { setFavorite } from "@/lib/favorites-store";
-import { checkReviewEligibility, favoriteIds, leaveReview, reportListing, toggleFavorite } from "@/lib/server/social";
+import { setFavorite, useFavoriteIds } from "@/lib/favorites-store";
+import { checkReviewEligibility, leaveReview, reportListing, toggleFavorite } from "@/lib/server/social";
 import { followSeller, getFollowStatus, unfollowSeller } from "@/lib/server/follows";
 import { startConversation } from "@/lib/server/chat";
 import { deleteListing, renewListing, revealPhone, setListingStatus } from "@/lib/server/account";
@@ -186,7 +186,6 @@ function ListingPage() {
   const { user, isPending } = useCurrentUserState();
   const { listing, path, similar, seller, store, history, reviews, has_phone, phone_visibility, show_whatsapp, approved, fav_count, phone_reveal_count } = data;
 
-  const [fav, setFav] = useState(false);
   const [favBusy, setFavBusy] = useState(false);
   const [phone, setPhone] = useState<string | null>(null);
   const [phoneBusy, setPhoneBusy] = useState(false);
@@ -238,15 +237,10 @@ function ListingPage() {
 
   useEffect(() => {
     setPhone(null);
-    if (!user) return setFav(false);
-    let alive = true;
-    favoriteIds()
-      .then((ids) => alive && setFav(ids.includes(listing.id)))
-      .catch(() => undefined);
-    return () => {
-      alive = false;
-    };
   }, [user, listing.id]);
+
+  const favIds = useFavoriteIds(user?.id);
+  const fav = Boolean(user && favIds.has(listing.id));
 
   useEffect(() => {
     if (!seller || !user || user.id === seller.id) return setReview(null);
@@ -313,14 +307,14 @@ function ListingPage() {
   async function onToggleFav() {
     if (!requireUser() || favBusy) return;
     setFavBusy(true);
-    setFav((v) => !v);
+    const wasFav = fav;
+    setFavorite(listing.id, !wasFav);
     try {
       const res = await toggleFavorite({ data: { listingId: listing.id } });
-      setFav(res.favorite);
       setFavorite(listing.id, res.favorite);
       toast.success(res.favorite ? "Favorilere eklendi" : "Favorilerden çıkarıldı");
     } catch (err) {
-      setFav((v) => !v);
+      setFavorite(listing.id, wasFav);
       toast.error(errorText(err, "Favori işlemi başarısız oldu"));
     } finally {
       setFavBusy(false);

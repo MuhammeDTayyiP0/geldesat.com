@@ -77,6 +77,7 @@ export const listings = {
   revealPhone: (id: string) =>
     request<{ phone: string }>(`/api/mobile/listings/${encodeURIComponent(id)}`, { method: 'POST' }).then((r) => r.phone),
   favorites: () => request<{ listings: Listing[] }>('/api/mobile/favorites').then((r) => r.listings),
+  favoriteIds: () => rpc<string[]>('favoriteIds'),
   toggleFavorite: (listingId: string) =>
     request<{ favorite: boolean }>('/api/mobile/favorites', { method: 'POST', body: { listingId } }).then((r) => r.favorite),
   report: (listingId: string, reason: string, details?: string) =>

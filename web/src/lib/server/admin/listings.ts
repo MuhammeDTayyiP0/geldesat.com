@@ -5,8 +5,9 @@ import { liveSql } from "@/lib/listing-status";
 import { cleanAttrs, type AttrValues } from "@/lib/listing-attrs";
 import { asJson, listingSlug, num } from "@/lib/utils";
 import { getCategoryTree } from "../category-cache";
+import { clearCatalogCache } from "../catalog";
 import { notifySellerFollowers } from "../follows";
-import { inheritedAttributes, notify } from "../helpers";
+import { inheritedAttributes, notifyMany, type NotifyItem } from "../helpers";
 import { notifyMatchingSavedSearches } from "../saved-searches";
 import { deleteUnusedListingImages } from "../upload.server";
 import { adminMiddleware, audit, auditMany, likeTerm, paged, paging, PageInput, strOrNull, ts, tsOrNull, Where } from "./common";
@@ -486,71 +487,88 @@ export const adminListingsAction = createServerFn({ method: "POST" })
     );
 
     if (data.notify) {
-      await Promise.all(
-        actedRows.map((r) => {
-          const link = `/ilan/${r.slug}`;
-          if (data.action === "approve") {
-            return notify(r.user_id, "listing", "İlanınız yayında", `"${r.title}" onaylandı ve yayına alındı.`, link);
-          }
-          if (data.action === "reject") {
-            return notify(
-              r.user_id,
-              "listing",
-              "İlanınız reddedildi",
-              `"${r.title}" şu gerekçeyle reddedildi: ${reason || "Yayın kurallarına uygun bulunmadı"}. Düzenleyip tekrar onaya gönderebilirsiniz.`,
-              link,
-            );
-          }
-          if (data.action === "delete") {
-            return notify(r.user_id, "listing", "İlanınız silindi", `"${r.title}" yönetim tarafından silindi.${reason ? ` Gerekçe: ${reason}` : ""}`, "/ilanlarim");
-          }
-          if (data.action === "sold") {
-            return notify(r.user_id, "listing", "İlanınız satıldı olarak işaretlendi", `"${r.title}" yönetim tarafından satıldı olarak işaretlendi.`, link);
-          }
-          if (data.action === "deactivate") {
-            return notify(
-              r.user_id,
-              "listing",
-              "İlanınız yayından kaldırıldı",
-              `"${r.title}" yönetim tarafından yayından kaldırıldı.${reason ? ` Gerekçe: ${reason}` : ""}`,
-              link,
-            );
-          }
-          return Promise.resolve();
-        }),
-      );
+      const items: NotifyItem[] = [];
+      for (const r of actedRows) {
+        const link = `/ilan/${r.slug}`;
+        if (data.action === "approve") {
+          items.push({ userId: r.user_id, type: "listing", title: "İlanınız yayında", body: `"${r.title}" onaylandı ve yayına alındı.`, link });
+        } else if (data.action === "reject") {
+          items.push({
+            userId: r.user_id,
+            type: "listing",
+            title: "İlanınız reddedildi",
+            body: `"${r.title}" şu gerekçeyle reddedildi: ${reason || "Yayın kurallarına uygun bulunmadı"}. Düzenleyip tekrar onaya gönderebilirsiniz.`,
+            link,
+          });
+        } else if (data.action === "delete") {
+          items.push({
+            userId: r.user_id,
+            type: "listing",
+            title: "İlanınız silindi",
+            body: `"${r.title}" yönetim tarafından silindi.${reason ? ` Gerekçe: ${reason}` : ""}`,
+            link: "/ilanlarim",
+          });
+        } else if (data.action === "sold") {
+          items.push({
+            userId: r.user_id,
+            type: "listing",
+            title: "İlanınız satıldı olarak işaretlendi",
+            body: `"${r.title}" yönetim tarafından satıldı olarak işaretlendi.`,
+            link,
+          });
+        } else if (data.action === "deactivate") {
+          items.push({
+            userId: r.user_id,
+            type: "listing",
+            title: "İlanınız yayından kaldırıldı",
+            body: `"${r.title}" yönetim tarafından yayından kaldırıldı.${reason ? ` Gerekçe: ${reason}` : ""}`,
+            link,
+          });
+        }
+      }
+      await notifyMany(items);
     }
 
     if (GOES_LIVE.has(data.action)) {
       const tree = await getCategoryTree();
-      for (const r of actedRows) {
-        if (r.status === "ACTIVE") continue;
-        const cat = tree.byId.get(r.category_id);
-        void notifyMatchingSavedSearches(sql, {
-          id: r.id,
-          title: r.title,
-          slug: r.slug,
-          categoryId: r.category_id,
-          categorySlug: cat?.slug ?? "",
-          city: r.city ?? "",
-          district: r.district ?? "",
-          neighborhood: r.neighborhood ?? null,
-          price: num(r.price),
-          userId: r.user_id,
-          hasImages: asJson<string[]>(r.images, []).length > 0,
-          isStore: Boolean(r.store_id),
-          attrs: asJson<Record<string, unknown>>(r.attrs, {}),
-        }).catch((err) => console.warn("[saved-searches] admin approve notify failed", err));
-        void notifySellerFollowers(sql, {
-          id: r.id,
-          title: r.title,
-          slug: r.slug,
-          userId: r.user_id,
-          sellerName: r.seller_name || "Satıcı",
-        }).catch((err) => console.warn("[follows] admin approve notify failed", err));
+      const goingLive = actedRows.filter((r) => r.status !== "ACTIVE");
+      if (goingLive.length) {
+        // Run fan-out in bounded chunks of 3 so bulk-approving up to 200 listings never saturates the DB pool.
+        void (async () => {
+          for (let i = 0; i < goingLive.length; i += 3) {
+            await Promise.allSettled(
+              goingLive.slice(i, i + 3).map(async (r) => {
+                const cat = tree.byId.get(r.category_id);
+                await notifyMatchingSavedSearches(sql, {
+                  id: r.id,
+                  title: r.title,
+                  slug: r.slug,
+                  categoryId: r.category_id,
+                  categorySlug: cat?.slug ?? "",
+                  city: r.city ?? "",
+                  district: r.district ?? "",
+                  neighborhood: r.neighborhood ?? null,
+                  price: num(r.price),
+                  userId: r.user_id,
+                  hasImages: asJson<string[]>(r.images, []).length > 0,
+                  isStore: Boolean(r.store_id),
+                  attrs: asJson<Record<string, unknown>>(r.attrs, {}),
+                }).catch((err) => console.warn("[saved-searches] admin approve notify failed", err));
+                await notifySellerFollowers(sql, {
+                  id: r.id,
+                  title: r.title,
+                  slug: r.slug,
+                  userId: r.user_id,
+                  sellerName: r.seller_name || "Satıcı",
+                }).catch((err) => console.warn("[follows] admin approve notify failed", err));
+              }),
+            );
+          }
+        })();
       }
     }
 
+    clearCatalogCache();
     return { ok: true as const, count: actedRows.length, summary };
   });
 

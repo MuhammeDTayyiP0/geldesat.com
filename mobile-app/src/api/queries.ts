@@ -41,6 +41,7 @@ export const keys = {
   me: ['me'] as const,
   counts: ['counts'] as const,
   favorites: ['favorites'] as const,
+  favoriteIds: ['favoriteIds'] as const,
   recent: ['recent'] as const,
   savedSearches: ['savedSearches'] as const,
   myListings: ['myListings'] as const,

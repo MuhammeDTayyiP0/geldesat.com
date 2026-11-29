@@ -1,5 +1,5 @@
 import { getSql } from "@/lib/db";
-import { notify } from "./helpers";
+import { notifyMany } from "./helpers";
 
 let lastSweep = 0;
 let running = false;
@@ -28,22 +28,24 @@ export async function sweepExpiryReminders(force = false): Promise<number> {
       return picked;
     });
     lastSweep = Date.now();
-    const settled = await Promise.allSettled(
-      rows.map((r) =>
-        notify(
-          r.user_id,
-          "expiry",
-          "İlanınızın süresi dolmak üzere",
-          `${r.title} — İlanlarım’dan 30 gün uzatabilirsiniz.`,
-          `/ilan/${r.slug}`,
-        ),
-      ),
-    );
-    const failedIds = rows.filter((_, i) => settled[i]?.status === "rejected").map((r) => r.id);
-    if (failedIds.length) {
-      await sql.query("update listings set expiry_notified_at = null where id = any($1::text[])", [failedIds]).catch(() => undefined);
+    if (!rows.length) return 0;
+    try {
+      await notifyMany(
+        rows.map((r) => ({
+          userId: r.user_id,
+          type: "expiry",
+          title: "İlanınızın süresi dolmak üzere",
+          body: `${r.title} — İlanlarım’dan 30 gün uzatabilirsiniz.`,
+          link: `/ilan/${r.slug}`,
+        })),
+      );
+      return rows.length;
+    } catch {
+      await sql
+        .query("update listings set expiry_notified_at = null where id = any($1::text[])", [rows.map((r) => r.id)])
+        .catch(() => undefined);
+      return 0;
     }
-    return rows.length - failedIds.length;
   } finally {
     running = false;
   }

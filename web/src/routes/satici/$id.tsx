@@ -36,11 +36,13 @@ import { jsonLd } from "@/lib/seo";
 
 export const Route = createFileRoute("/satici/$id")({
   loader: async ({ params }) => {
-    const seller = await getSeller({ data: { id: params.id } });
+    const [seller, listings] = await Promise.all([
+      getSeller({ data: { id: params.id } }),
+      searchCatalog({ data: { userId: params.id, limit: 24, page: 1, skipCount: true } }),
+    ]);
     if (!seller) {
       throw notFound();
     }
-    const listings = await searchCatalog({ data: { userId: params.id, limit: 24, page: 1 } });
     return { seller, listings: listings.listings };
   },
   head: ({ loaderData }) => {

@@ -5,7 +5,7 @@ import { getSql, type Sql } from "@/lib/db";
 import { TURKEY_CITIES } from "@/lib/data/locations";
 import { asIso, asJson, formatPrice, listingSlug, newId, num } from "@/lib/utils";
 import { getAppConfig, resolveFlags } from "./config";
-import { getCategoryTree } from "./category-cache";
+import { categoryPath, getCategoryTree } from "./category-cache";
 import { notifySellerFollowers } from "./follows";
 import { deleteUnusedListingImages } from "./upload.server";
 import {
@@ -17,6 +17,7 @@ import {
   creditBalance,
   rateLimit,
   notify,
+  notifyMany,
   normalizeTrPhone,
   listingSelect,
   PHONE_UNAVAILABLE,
@@ -51,30 +52,39 @@ export const getMe = createServerFn({ method: "GET" })
   .handler(async ({ context }) => {
     const sql = await getSql();
     await ensureProfile(context.userId);
-    const rows = await sql.query<Record<string, unknown>>(
-      `select p.*, 
-        (select count(*)::int from listings where user_id = p.user_id) as listing_count,
-        (select count(*)::int from listings where user_id = p.user_id and status = 'ACTIVE' and (expires_at is null or expires_at > now())) as active_count,
-        (select count(*)::int from favorites f join listings l on l.id = f.listing_id
-          where f.user_id = p.user_id and l.status = 'ACTIVE' and (l.expires_at is null or l.expires_at > now())) as favorite_count,
-        (select coalesce(avg(rating),0) from reviews where seller_id = p.user_id) as rating_avg,
-        (select count(*)::int from reviews where seller_id = p.user_id) as rating_count
-       from profiles p where p.user_id = $1`,
-      [context.userId],
-    );
-    const store = await sql.query<Record<string, unknown>>(
-      "select * from stores where user_id = $1 limit 1",
-      [context.userId],
-    );
-    const [credits, authUserRows, activeOrPendingRows] = await Promise.all([
-      creditBalance(context.userId),
-      sql.query<{ emailVerified: boolean }>('select "emailVerified" from "user" where id = $1 limit 1', [context.userId]).catch(() => []),
-      sql.query<{ n: number }>(
-        "select count(*)::int as n from listings where user_id = $1 and status in ('ACTIVE', 'PENDING') and (expires_at is null or expires_at > now())",
+    const [rows, listingStats, favStats, reviewStats, store, credits, authUserRows] = await Promise.all([
+      sql.query<Record<string, unknown>>("select * from profiles where user_id = $1", [context.userId]),
+      sql.query<{ listing_count: number; active_count: number; used_count: number }>(
+        `select count(*)::int as listing_count,
+                count(*) filter (where status = 'ACTIVE' and (expires_at is null or expires_at > now()))::int as active_count,
+                count(*) filter (where status in ('ACTIVE', 'PENDING') and (expires_at is null or expires_at > now()))::int as used_count
+         from listings where user_id = $1`,
         [context.userId],
       ),
+      sql.query<{ favorite_count: number }>(
+        `select count(*)::int as favorite_count
+         from favorites f join listings l on l.id = f.listing_id
+         where f.user_id = $1 and l.status = 'ACTIVE' and (l.expires_at is null or l.expires_at > now())`,
+        [context.userId],
+      ),
+      sql.query<{ rating_avg: number; rating_count: number }>(
+        "select coalesce(avg(rating),0) as rating_avg, count(*)::int as rating_count from reviews where seller_id = $1",
+        [context.userId],
+      ),
+      sql.query<Record<string, unknown>>("select * from stores where user_id = $1 limit 1", [context.userId]),
+      creditBalance(context.userId),
+      sql.query<{ emailVerified: boolean }>('select "emailVerified" from "user" where id = $1 limit 1', [context.userId]).catch(() => []),
     ]);
-    const p = rows[0];
+    const p: Record<string, unknown> | undefined = rows[0]
+      ? {
+          ...rows[0],
+          listing_count: listingStats[0]?.listing_count ?? 0,
+          active_count: listingStats[0]?.active_count ?? 0,
+          favorite_count: favStats[0]?.favorite_count ?? 0,
+          rating_avg: reviewStats[0]?.rating_avg ?? 0,
+          rating_count: reviewStats[0]?.rating_count ?? 0,
+        }
+      : undefined;
     const accountType = p?.account_type === "CORPORATE" || Boolean(store[0]) ? "CORPORATE" : "INDIVIDUAL";
     const storePlan = store[0] ? String(store[0].plan) : null;
     const maxListings = maxActiveListingsFor(accountType, storePlan);
@@ -82,7 +92,7 @@ export const getMe = createServerFn({ method: "GET" })
       userId: context.userId,
       emailVerified: Boolean(authUserRows[0]?.emailVerified),
       listingLimit: {
-        used: num(activeOrPendingRows[0]?.n),
+        used: num(listingStats[0]?.used_count),
         max: maxListings,
         isCorporate: accountType === "CORPORATE",
       },
@@ -320,23 +330,77 @@ export const renewListing = createServerFn({ method: "POST" })
     return { ok: true };
   });
 
+export async function queryOwnerListings(sql: Pick<Sql, "query">, userId: string, distinctPhoneReveals = false) {
+  return sql.query<Record<string, unknown>>(
+    `with mine as (
+       select l.* from listings l
+       where l.user_id = $1
+       order by l.created_at desc
+       limit 500
+     ),
+     fav_agg as (
+       select f.listing_id, count(*)::int as n
+       from favorites f
+       where f.listing_id in (select id from mine)
+       group by f.listing_id
+     ),
+     msg_agg as (
+       select cv.listing_id, count(*)::int as n
+       from conversations cv
+       where cv.listing_id in (select id from mine)
+       group by cv.listing_id
+     ),
+     rev_agg as (
+       select pr.listing_id, ${distinctPhoneReveals ? "count(distinct pr.viewer_id)::int" : "count(*)::int"} as n
+       from phone_reveals pr
+       where pr.listing_id in (select id from mine)
+       group by pr.listing_id
+     ),
+     boost_agg as (
+       select b.listing_id, json_agg(b.kind) as kinds
+       from boosts b
+       where b.listing_id in (select id from mine) and b.ends_at > now()
+       group by b.listing_id
+     ),
+     prev_price as (
+       select distinct on (ph.listing_id) ph.listing_id, ph.price
+       from price_history ph
+       join mine m on m.id = ph.listing_id
+       where ph.price > m.price
+       order by ph.listing_id, ph.recorded_at desc
+     )
+     select l.id, l.slug, l.listing_no, l.user_id, l.store_id, l.category_id, l.title,
+            left(l.description, 160) as description, l.price, l.currency, l.status,
+            l.city, l.district, l.neighborhood, l.lat, l.lng,
+            case when jsonb_array_length(l.images) > 0 then jsonb_build_array(l.images->0) else '[]'::jsonb end as images,
+            l.attrs, l.view_count, l.featured_until, l.expires_at, l.created_at,
+            c.name as category_name, c.slug as category_slug,
+            p.display_name as seller_name, s.name as store_name, s.slug as store_slug,
+            pp.price as previous_price,
+            l.rejection_reason, (l.approved_at is not null) as approved,
+            coalesce(fa.n, 0) as fav_count,
+            coalesce(ma.n, 0) as message_count,
+            coalesce(ra.n, 0) as phone_reveal_count,
+            coalesce(ba.kinds, '[]'::json) as boosts
+     from mine l
+     join categories c on c.id = l.category_id
+     left join profiles p on p.user_id = l.user_id
+     left join stores s on s.id = l.store_id
+     left join fav_agg fa on fa.listing_id = l.id
+     left join msg_agg ma on ma.listing_id = l.id
+     left join rev_agg ra on ra.listing_id = l.id
+     left join boost_agg ba on ba.listing_id = l.id
+     left join prev_price pp on pp.listing_id = l.id
+     order by l.created_at desc`,
+    [userId],
+  );
+}
+
 export const myListings = createServerFn({ method: "GET" })
   .middleware([authMiddleware])
   .handler(async ({ context }) => {
     const sql = await getSql();
-    const rows = await sql.query<Record<string, unknown>>(
-      `select ${listingSelect("", true)}, l.rejection_reason, (l.approved_at is not null) as approved,
-              (select count(*)::int from favorites f where f.listing_id = l.id) as fav_count,
-              (select count(*)::int from conversations cv where cv.listing_id = l.id) as message_count,
-              (select count(*)::int from phone_reveals pr where pr.listing_id = l.id) as phone_reveal_count,
-              coalesce((select json_agg(b.kind) from boosts b where b.listing_id = l.id and b.ends_at > now()), '[]'::json) as boosts
-       from listings l
-       join categories c on c.id = l.category_id
-       left join profiles p on p.user_id = l.user_id
-       left join stores s on s.id = l.store_id
-       where l.user_id = $1 order by l.created_at desc limit 500`,
-      [context.userId],
-    );
+    const rows = await queryOwnerListings(sql, context.userId, false);
     return rows.map((row) => ({
       ...mapListing(row),
       rejection_reason: row.rejection_reason ? String(row.rejection_reason) : null,
@@ -352,13 +416,19 @@ export const getListingForEdit = createServerFn({ method: "POST" })
   .validator(z.object({ id: z.string() }))
   .handler(async ({ context, data }) => {
     const sql = await getSql();
-    const me = await ensureProfile(context.userId);
-    const rows = await sql.query<Record<string, unknown>>(
-      `select l.*, c.name as category_name, c.slug as category_slug
-       from listings l join categories c on c.id = l.category_id
-       where l.id = $1`,
-      [data.id],
-    );
+    const [me, rows, tree] = await Promise.all([
+      ensureProfile(context.userId),
+      sql.query<Record<string, unknown>>(
+        `select l.id, l.slug, l.listing_no, l.user_id, l.store_id, l.category_id, l.title, l.description,
+                l.price, l.currency, l.status, l.city, l.district, l.neighborhood, l.lat, l.lng, l.images, l.attrs,
+                l.view_count, l.featured_until, l.expires_at, l.created_at, l.rejection_reason, l.phone_override,
+                c.name as category_name, c.slug as category_slug
+         from listings l join categories c on c.id = l.category_id
+         where l.id = $1`,
+        [data.id],
+      ),
+      getCategoryTree(),
+    ]);
     if (!rows[0]) throw new Error("İlan bulunamadı");
     if (String(rows[0].user_id) !== context.userId && me.role !== "ADMIN") {
       throw new Error("Yetkisiz işlem");
@@ -367,18 +437,9 @@ export const getListingForEdit = createServerFn({ method: "POST" })
       ...mapListing(rows[0]),
       rejection_reason: rows[0].rejection_reason ? String(rows[0].rejection_reason) : null,
     };
-    const pathRows = await sql.query<{ id: string }>(
-      `with recursive chain as (
-         select id, parent_id from categories where id = $1
-         union all
-         select c.id, c.parent_id from categories c join chain ch on ch.parent_id = c.id
-       )
-       select id from chain`,
-      [listing.category_id],
-    );
     return {
       listing,
-      path: [...pathRows.map((r) => r.id)].reverse(),
+      path: categoryPath(tree, listing.category_id).map((c) => c.id),
       phone: rows[0].phone_override ? String(rows[0].phone_override) : null,
     };
   });
@@ -660,25 +721,20 @@ export async function submitStoreApplicationRecord(
   const normalizedTaxNo = normalizeAndValidateTaxNo(data.taxNo, data.businessType);
   const phone = normalizeTrPhone(data.phone);
 
-  const authRows = await sql
-    .query<{ emailVerified: boolean }>('select "emailVerified" from "user" where id=$1 limit 1', [userId])
-    .catch(() => []);
+  const [authRows, existingStore, pendingApp, rejectedApp] = await Promise.all([
+    sql.query<{ emailVerified: boolean }>('select "emailVerified" from "user" where id=$1 limit 1', [userId]).catch(() => []),
+    sql.query<{ id: string }>("select id from stores where user_id=$1 limit 1", [userId]),
+    sql.query<{ id: string }>("select id from store_applications where user_id=$1 and status='PENDING' limit 1", [userId]),
+    sql.query<{ reviewed_at: unknown; created_at: unknown }>(
+      "select reviewed_at, created_at from store_applications where user_id=$1 and status='REJECTED' order by created_at desc limit 1",
+      [userId],
+    ),
+  ]);
   if (authRows[0] && !authRows[0].emailVerified) {
     throw new Error("Kurumsal hesap başvurusu için önce e-posta adresinizi doğrulayın.");
   }
-
-  const existingStore = await sql.query<{ id: string }>("select id from stores where user_id=$1 limit 1", [userId]);
   if (existingStore[0]) throw new Error("Zaten bir kurumsal mağazanız var.");
-  const pendingApp = await sql.query<{ id: string }>(
-    "select id from store_applications where user_id=$1 and status='PENDING' limit 1",
-    [userId],
-  );
   if (pendingApp[0]) throw new Error("Zaten inceleme bekleyen bir kurumsal başvurunuz var.");
-
-  const rejectedApp = await sql.query<{ reviewed_at: unknown; created_at: unknown }>(
-    "select reviewed_at, created_at from store_applications where user_id=$1 and status='REJECTED' order by created_at desc limit 1",
-    [userId],
-  );
   if (rejectedApp[0]) {
     const cooldownUntil = computeCooldownUntil("REJECTED", rejectedApp[0].reviewed_at, rejectedApp[0].created_at);
     if (cooldownUntil) {
@@ -766,6 +822,7 @@ export async function bulkImportListingsRecord(
   const validCitySet = new Set<string>(TURKEY_CITIES.map((c) => c.name));
   const errors: Array<{ index: number; error: string }> = [];
   const validRows: Array<z.infer<typeof BulkImportRowInput> & { categoryId: string; categorySlug: string }> = [];
+  const attrCache = new Map<string, Awaited<ReturnType<typeof inheritedAttributes>>>();
 
   for (let index = 0; index < rawRows.length; index++) {
     const parsed = BulkImportRowInput.safeParse(rawRows[index]);
@@ -796,7 +853,11 @@ export async function bulkImportListingsRecord(
       errors.push({ index, error: "Emlak ve vasıta ilanları en az 1 fotoğraf gerektirdiğinden toplu yüklenemez." });
       continue;
     }
-    const attrRules = await inheritedAttributes(cat.id);
+    let attrRules = attrCache.get(cat.id);
+    if (!attrRules) {
+      attrRules = await inheritedAttributes(cat.id);
+      attrCache.set(cat.id, attrRules);
+    }
     if (attrRules.some((a) => a.required)) {
       errors.push({ index, error: "Zorunlu kategori özellikleri içeren ilanlar toplu yüklenemez." });
       continue;
@@ -816,6 +877,10 @@ export async function bulkImportListingsRecord(
         (await tx.query("update profiles set first_listing_used=true where user_id=$1 and not first_listing_used returning user_id", [userId]))[0],
       );
     }
+    const seqRows = await tx.query<{ n: string }>(
+      "select nextval('listing_no_seq')::text as n from generate_series(1, $1)",
+      [validRows.length],
+    );
     const created: Array<{
       id: string;
       slug: string;
@@ -828,37 +893,39 @@ export async function bulkImportListingsRecord(
       neighborhood: string | null;
       price: number;
     }> = [];
+    const ids: string[] = [];
+    const slugs: string[] = [];
+    const catIds: string[] = [];
+    const titles: string[] = [];
+    const descriptions: string[] = [];
+    const prices: number[] = [];
+    const currencies: string[] = [];
+    const statuses: string[] = [];
+    const cities: string[] = [];
+    const districts: string[] = [];
+    const neighborhoods: (string | null)[] = [];
+    const listingNos: string[] = [];
+
     for (let i = 0; i < validRows.length; i++) {
       const row = validRows[i];
       const status = isAdmin || mode === "none" || (firstClaimed && i === 0) ? "ACTIVE" : "PENDING";
       const id = newId("lst");
-      const listingNo = (await tx.query<{ n: string }>("select nextval('listing_no_seq')::text as n"))[0].n;
+      const listingNo = seqRows[i].n;
       const slug = listingSlug(row.title, listingNo);
       const currency = row.currency ?? "TRY";
+      ids.push(id);
+      slugs.push(slug);
+      catIds.push(row.categoryId);
+      titles.push(row.title);
+      descriptions.push(row.description);
+      prices.push(row.price);
+      currencies.push(currency);
+      statuses.push(status);
+      cities.push(row.city);
+      districts.push(row.district);
+      neighborhoods.push(row.neighborhood || null);
+      listingNos.push(listingNo);
 
-      await tx.query(
-        `insert into listings (id,slug,user_id,store_id,category_id,title,description,price,currency,status,city,district,
-          neighborhood,lat,lng,images,attrs,expires_at,approved_at,listing_no)
-         values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,null,null,'[]'::jsonb,'{}'::jsonb,now()+interval '30 days',
-           case when $10::text = 'ACTIVE' then now() end,$14::bigint)`,
-        [
-          id,
-          slug,
-          userId,
-          storeId,
-          row.categoryId,
-          row.title,
-          row.description,
-          row.price,
-          currency,
-          status,
-          row.city,
-          row.district,
-          row.neighborhood || null,
-          listingNo,
-        ],
-      );
-      await tx.query("insert into price_history (listing_id,price) values ($1,$2)", [id, row.price]);
       created.push({
         id,
         slug,
@@ -872,34 +939,75 @@ export async function bulkImportListingsRecord(
         price: row.price,
       });
     }
+
+    await tx.query(
+      `insert into listings (id,slug,user_id,store_id,category_id,title,description,price,currency,status,city,district,
+        neighborhood,lat,lng,images,attrs,expires_at,approved_at,listing_no)
+       select v.id, v.slug, $1, $2, v.category_id, v.title, v.description, v.price, v.currency, v.status, v.city, v.district,
+         v.neighborhood, null, null, '[]'::jsonb, '{}'::jsonb, now()+interval '30 days',
+         case when v.status = 'ACTIVE' then now() end, v.listing_no::bigint
+       from unnest(
+         $3::text[], $4::text[], $5::text[], $6::text[], $7::text[], $8::numeric[],
+         $9::text[], $10::text[], $11::text[], $12::text[], $13::text[], $14::text[]
+       ) as v(id, slug, category_id, title, description, price, currency, status, city, district, neighborhood, listing_no)`,
+      [
+        userId,
+        storeId,
+        ids,
+        slugs,
+        catIds,
+        titles,
+        descriptions,
+        prices,
+        currencies,
+        statuses,
+        cities,
+        districts,
+        neighborhoods,
+        listingNos,
+      ],
+    );
+    await tx.query(
+      `insert into price_history (listing_id, price)
+       select * from unnest($1::text[], $2::numeric[])`,
+      [ids, prices],
+    );
     return created;
   });
 
   const sellerName = me.display_name || "Satıcı";
-  for (const item of inserted) {
-    if (item.status !== "ACTIVE") continue;
-    void notifyMatchingSavedSearches(sql, {
-      id: item.id,
-      title: item.title,
-      slug: item.slug,
-      categoryId: item.categoryId,
-      categorySlug: item.categorySlug,
-      city: item.city,
-      district: item.district,
-      neighborhood: item.neighborhood,
-      price: item.price,
-      userId,
-      hasImages: false,
-      isStore: true,
-      attrs: {},
-    }).catch((err) => console.warn("[saved-searches] bulk notify failed", err));
-    void notifySellerFollowers(sql, {
-      id: item.id,
-      title: item.title,
-      slug: item.slug,
-      userId,
-      sellerName,
-    }).catch((err) => console.warn("[follows] bulk notify failed", err));
+  const activeItems = inserted.filter((item) => item.status === "ACTIVE");
+  if (activeItems.length) {
+    void (async () => {
+      for (let i = 0; i < activeItems.length; i += 3) {
+        await Promise.allSettled(
+          activeItems.slice(i, i + 3).map(async (item) => {
+            await notifyMatchingSavedSearches(sql, {
+              id: item.id,
+              title: item.title,
+              slug: item.slug,
+              categoryId: item.categoryId,
+              categorySlug: item.categorySlug,
+              city: item.city,
+              district: item.district,
+              neighborhood: item.neighborhood,
+              price: item.price,
+              userId,
+              hasImages: false,
+              isStore: true,
+              attrs: {},
+            }).catch((err) => console.warn("[saved-searches] bulk notify failed", err));
+            await notifySellerFollowers(sql, {
+              id: item.id,
+              title: item.title,
+              slug: item.slug,
+              userId,
+              sellerName,
+            }).catch((err) => console.warn("[follows] bulk notify failed", err));
+          }),
+        );
+      }
+    })();
   }
 
   return { imported: inserted.length, errors };
@@ -959,16 +1067,14 @@ export const quickUpdatePrice = createServerFn({ method: "POST" })
           [data.id, res.ownerId],
         )
         .then((favs) =>
-          Promise.allSettled(
-            favs.map(({ user_id: uid }) =>
-              notify(
-                uid,
-                "favorite",
-                "Favori ilanınızda fiyat düştü",
-                `${res.title} — ${formatPrice(newPrice, res.currency)}`,
-                `/ilan/${res.slug}`,
-              ),
-            ),
+          notifyMany(
+            favs.map(({ user_id: uid }) => ({
+              userId: uid,
+              type: "favorite",
+              title: "Favori ilanınızda fiyat düştü",
+              body: `${res.title} — ${formatPrice(newPrice, res.currency)}`,
+              link: `/ilan/${res.slug}`,
+            })),
           ),
         )
         .catch((err) => console.warn("[account] quick price drop notify failed", err));

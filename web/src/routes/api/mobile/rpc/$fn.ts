@@ -53,7 +53,7 @@ import {
   upsertStore,
 } from "@/lib/server/account";
 import { followSeller, getFollowStatus, myFollowedSellers, unfollowSeller } from "@/lib/server/follows";
-import { blockUser, checkReviewEligibility, leaveReview, myRecentListings, removeRecentListing, unblockUser, unreadCount } from "@/lib/server/social";
+import { blockUser, checkReviewEligibility, favoriteIds, leaveReview, myRecentListings, removeRecentListing, unblockUser, unreadCount } from "@/lib/server/social";
 import {
   autocompleteSuggestions,
   browseCategories,
@@ -115,6 +115,7 @@ const FUNCTIONS: Record<string, ServerFn> = {
   getListingForEdit,
   myCreditOrders,
   unreadCount,
+  favoriteIds,
   blockUser,
   unblockUser,
   checkReviewEligibility,

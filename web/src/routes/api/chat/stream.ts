@@ -2,7 +2,7 @@ import { createFileRoute } from "@tanstack/react-router";
 import { auth } from "@/lib/auth/server";
 import { chatBus, registerUserStream, trackPresence, type ChatEvent, type UserInboxEvent } from "@/lib/server/chat-bus";
 import { RateLimitError } from "@/lib/server/errors";
-import { rateLimit } from "@/lib/server/helpers";
+import { rateLimit, firstInWindow } from "@/lib/server/helpers";
 import { getSql } from "@/lib/db";
 
 export const Route = createFileRoute("/api/chat/stream")({
@@ -47,8 +47,10 @@ export const Route = createFileRoute("/api/chat/stream")({
         }
 
         let cleanup: (() => void) | null = null;
-        const touchLastSeen = () =>
+        const touchLastSeen = () => {
+          if (!firstInWindow(`lastseen:${user.id}`, 60_000)) return;
           void sql.query("update profiles set last_seen_at = now() where user_id = $1", [user.id]).catch(() => undefined);
+        };
 
         const stream = new ReadableStream({
           start(controller) {

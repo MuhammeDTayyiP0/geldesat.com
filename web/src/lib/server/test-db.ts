@@ -2,6 +2,10 @@ import { readFile, readdir } from "node:fs/promises";
 import { join } from "node:path";
 import { PGlite } from "@electric-sql/pglite";
 import { pgliteSql, type Sql } from "@/lib/db";
+import { clearCatalogCache } from "./catalog";
+import { clearCategoryCache } from "./category-cache";
+import { clearAppConfigCache } from "./config";
+import { clearRecentViewThrottle } from "./recently-viewed";
 
 let seedDumpPromise: Promise<File | Blob> | null = null;
 
@@ -32,6 +36,10 @@ async function getSeedDump(): Promise<File | Blob> {
  * from an in-process cached tarball snapshot.
  */
 export async function createMigratedTestDb(): Promise<{ db: PGlite; sql: Sql; close: () => Promise<void> }> {
+  clearAppConfigCache();
+  clearCatalogCache();
+  clearCategoryCache();
+  clearRecentViewThrottle();
   const loadDataDir = await getSeedDump();
   const db = await PGlite.create({ loadDataDir });
   return {

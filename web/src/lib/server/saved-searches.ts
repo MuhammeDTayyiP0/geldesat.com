@@ -5,7 +5,7 @@ import { getSql } from "@/lib/db";
 import { foldTr } from "@/lib/search-params";
 import { asIso, asJson, newId, num } from "@/lib/utils";
 import { categoryPath, findCategory, getCategoryTree } from "./category-cache";
-import { notify, rateLimit } from "./helpers";
+import { notifyMany, rateLimit } from "./helpers";
 
 type JsonLeaf = string | number | boolean | null;
 export type SavedSearchFilters = Record<string, JsonLeaf | JsonLeaf[]>;
@@ -257,10 +257,14 @@ export async function notifyMatchingSavedSearches(
     return true;
   });
 
-  await Promise.allSettled(
-    uniqueUserMatches.map((m) =>
-      notify(m.user_id, "listing", `Yeni ilan: ${m.name}`, listing.title, `/ilan/${listing.slug}`),
-    ),
+  await notifyMany(
+    uniqueUserMatches.map((m) => ({
+      userId: m.user_id,
+      type: "listing",
+      title: `Yeni ilan: ${m.name}`,
+      body: listing.title,
+      link: `/ilan/${listing.slug}`,
+    })),
   );
 
   return matched.length;

@@ -5,7 +5,7 @@ import { bearer } from "better-auth/plugins";
 import { tanstackStartCookies } from "better-auth/tanstack-start";
 import { getCookie } from "@tanstack/react-start/server";
 import { randomBytes } from "node:crypto";
-import { Pool } from "pg";
+import { Pool, types as pgTypes } from "pg";
 import { ensureDbReady, getPglite, getSql } from "../db";
 import { mailConfigured, sendEmailChangeMail, sendPasswordResetMail, sendVerificationMail } from "../server/mail";
 import { disconnectUserStreams } from "../server/chat-bus";
@@ -51,18 +51,23 @@ const databaseUrl = env("DATABASE_URL");
 const googleClientId = env("GOOGLE_CLIENT_ID");
 const googleClientSecret = env("GOOGLE_CLIENT_SECRET");
 export const googleAuthConfigured = Boolean(googleClientId && googleClientSecret);
-const authGlobal = globalThis as typeof globalThis & { __geldesatAuthPool__?: Pool };
+const authGlobal = globalThis as typeof globalThis & { __pgPool__?: Pool };
 const authPool = databaseUrl
-  ? (authGlobal.__geldesatAuthPool__ ??= (() => {
+  ? (authGlobal.__pgPool__ ??= (() => {
+      // Ensure pg type parsers match db.ts regardless of which module initializes first.
+      pgTypes.setTypeParser(20, Number);
+      pgTypes.setTypeParser(1082, (v: string) => v);
+      pgTypes.setTypeParser(1186, (v: string) => v);
+      const max = Number(process.env.DB_POOL_MAX) || 20;
       const p = new Pool({
         connectionString: databaseUrl,
-        max: 10,
+        max,
         idleTimeoutMillis: 30_000,
         connectionTimeoutMillis: 10_000,
-        statement_timeout: 15_000,
+        statement_timeout: 30_000,
       });
       p.on("error", (err) => {
-        console.error("[auth] pg pool error:", err.message);
+        console.error("[db] idle client error", err.message);
       });
       return p;
     })())

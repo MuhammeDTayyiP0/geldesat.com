@@ -1,6 +1,6 @@
 import { useMemo, useRef, useState, type ReactNode } from 'react';
 import { FlatList, Pressable, RefreshControl, ScrollView, StyleSheet, TextInput, View } from 'react-native';
-import { useRouter, useScrollToTop } from 'expo-router';
+import { useIsFocused, useRouter, useScrollToTop } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useMutation, useQuery } from '@tanstack/react-query';
 import { Image } from 'expo-image';
@@ -45,10 +45,16 @@ export default function InboxScreen() {
   const insets = useSafeAreaInsets();
   const router = useRouter();
   const session = useSession();
+  const focused = useIsFocused();
   const [filter, setFilter] = useState<Filter>('all');
   const [q, setQ] = useState('');
   const [menu, setMenu] = useState<Conversation | null>(null);
-  const inbox = useQuery({ queryKey: keys.inbox, queryFn: chat.inbox, enabled: session.status === 'signedIn', refetchInterval: 60_000 });
+  const inbox = useQuery({
+    queryKey: keys.inbox,
+    queryFn: chat.inbox,
+    enabled: session.status === 'signedIn',
+    refetchInterval: focused ? 60_000 : false,
+  });
 
   const tabCounts = useMemo(() => {
     const all = (inbox.data ?? []).filter((cv) => !cv.archived);

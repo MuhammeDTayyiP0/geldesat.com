@@ -69,12 +69,14 @@ export const Route = createFileRoute("/api/mobile/listings")({
           const rawSellerType = url.searchParams.get("sellerType");
           const sellerType = rawSellerType === "owner" || rawSellerType === "store" ? rawSellerType : undefined;
           const priceDropped = url.searchParams.get("priceDropped") === "true" || url.searchParams.get("priceDropped") === "1" ? true : undefined;
+          const skipCount = url.searchParams.get("skipCount") === "true" || url.searchParams.get("skipCount") === "1" ? true : undefined;
           const page = Math.floor(offset / limit) + 1;
 
           // Web and mobile now share the same visibility, expiry, and sort rules.
           const result = await searchListings({
             limit,
             page,
+            skipCount,
             sort,
             nearLat: nearLat != null && nearLat >= -90 && nearLat <= 90 ? nearLat : undefined,
             nearLng: nearLng != null && nearLng >= -180 && nearLng <= 180 ? nearLng : undefined,

@@ -118,6 +118,7 @@ export type SearchFilters = {
   sort?: SortKey;
   page?: number;
   limit?: number;
+  skipCount?: boolean;
   attrs?: Record<string, string | string[] | number>;
   minYear?: number;
   maxYear?: number;

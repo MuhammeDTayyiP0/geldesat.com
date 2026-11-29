@@ -188,3 +188,37 @@ test("0045 drops redundant indexes, enforces enum checks, and adds chat pin/mute
     await db.close();
   }
 });
+
+test("0048 drops listings_description_trgm_idx and creates query performance indexes idempotently", async () => {
+  const db = await schemaBefore("0048");
+  try {
+    const sql0048 = await readFile(join(dir, "0048_query_performance_indexes.sql"), "utf8");
+    await db.exec(sql0048);
+    await db.exec(sql0048);
+
+    const dropped = await db.query<{ indexname: string }>(
+      "select indexname from pg_indexes where indexname = 'listings_description_trgm_idx'",
+    );
+    assert.deepEqual(dropped.rows, []);
+
+    const expected = [
+      "messages_conv_unread_idx",
+      "notifications_user_unread_partial_idx",
+      "reviews_seller_created_idx",
+      "reviews_listing_idx",
+      "listings_active_lat_lng_idx",
+      "messages_conv_image_id_idx",
+      "client_errors_lower_update_idx",
+      "mobile_listing_images_created_idx",
+      "ota_assets_created_idx",
+      "session_expires_at_idx",
+    ];
+    const created = await db.query<{ indexname: string }>(
+      "select indexname from pg_indexes where indexname = any($1::text[])",
+      [expected],
+    );
+    assert.equal(created.rows.length, expected.length);
+  } finally {
+    await db.close();
+  }
+});
