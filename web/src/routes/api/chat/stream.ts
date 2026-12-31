@@ -87,8 +87,8 @@ export const Route = createFileRoute("/api/chat/stream")({
               closed = true;
               unregisterStream?.();
               unregisterStream = null;
-              chatBus.off(userEventName, userHandler);
-              if (chatEventName) chatBus.off(chatEventName, chatHandler);
+              chatBus?.off(userEventName, userHandler);
+              if (chatEventName) chatBus?.off(chatEventName, chatHandler);
               if (heartbeat) clearInterval(heartbeat);
               untrack?.();
               untrack = null;
@@ -115,8 +115,8 @@ export const Route = createFileRoute("/api/chat/stream")({
             touchLastSeen();
             controller.enqueue(encoder.encode(": connected\n\n"));
 
-            chatBus.on(userEventName, userHandler);
-            if (chatEventName) chatBus.on(chatEventName, chatHandler);
+            chatBus?.on(userEventName, userHandler);
+            if (chatEventName) chatBus?.on(chatEventName, chatHandler);
 
             // Heartbeat every 20 seconds to keep connection alive through proxies
             let beats = 0;

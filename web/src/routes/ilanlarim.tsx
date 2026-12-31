@@ -1,10 +1,11 @@
+import { accountPages } from "@/lib/account-pages";
 import { ErrorState } from "@/components/common/ErrorState";
 import { ownerActions } from "@/lib/listing-status";
 import { useFlag } from "@/lib/use-flag";
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { errorText } from "@/lib/error-text";
 import { useEffect, useMemo, useState } from "react";
-import { CircleCheck, Copy, Eye, EyeOff, FileSpreadsheet, Heart, ImageIcon, LayoutGrid, MessageCircle, MoreVertical, Pencil, Phone, Plus, RefreshCw, Rocket, Trash2, TrendingDown } from "lucide-react";
+import { CircleCheck, Copy, Eye, EyeOff, FileSpreadsheet, Heart, ImageIcon, LayoutGrid, MessageCircle, MoreVertical, Pencil, Phone, Plus, RefreshCw, Trash2, TrendingDown } from "lucide-react";
 import { toast } from "sonner";
 import { deleteListing, getMe, myListings, quickUpdatePrice, renewListing, setListingStatus } from "@/lib/server/account";
 import { BulkImportDialog } from "@/components/listing/BulkImportDialog";
@@ -78,7 +79,7 @@ function Mine() {
 
   function reload() {
     setLoadFailed(false);
-    myListings()
+    accountPages<MyListing>((before)=>myListings({data:{paged:true,before}}))
       .then((next) => {
         setRows(next);
         // Open on what is there: someone whose first listing waits for approval starts on that tab.
@@ -347,7 +348,6 @@ function MyListingRow({
   onDelete: () => void;
 }) {
   const nav = useNavigate();
-  const dopingOn = useFlag("doping_enabled");
   const benzerIlanOn = useFlag("benzer_ilan_ver");
   const expired = isListingExpired(l);
   const live = l.status === "ACTIVE" && !expired;
@@ -472,11 +472,7 @@ function MyListingRow({
               <RefreshCw className="size-4" /> Süreyi 30 gün uzat
             </DropdownMenuItem>
           ) : null}
-          {dopingOn && l.status === "ACTIVE" && !expired ? (
-            <DropdownMenuItem onSelect={() => void nav({ to: "/doping" })}>
-              <Rocket className="size-4" /> Öne çıkar (doping)
-            </DropdownMenuItem>
-          ) : null}
+
           <DropdownMenuSeparator />
           <DropdownMenuItem onSelect={onDelete} className="text-danger focus:text-danger">
             <Trash2 className="size-4" /> Sil

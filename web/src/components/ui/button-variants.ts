@@ -1,7 +1,4 @@
-import { cva, type VariantProps } from "class-variance-authority";
-import { cn } from "@/lib/utils";
-import type { ButtonHTMLAttributes } from "react";
-
+import { cva } from "class-variance-authority";
 export const buttonVariants = cva(
   "inline-flex items-center justify-center gap-2 font-medium transition-colors duration-150 disabled:pointer-events-none disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary active:opacity-90",
   {
@@ -23,12 +20,3 @@ export const buttonVariants = cva(
     defaultVariants: { variant: "default", size: "md" },
   },
 );
-
-export function Button({
-  className,
-  variant,
-  size,
-  ...props
-}: ButtonHTMLAttributes<HTMLButtonElement> & VariantProps<typeof buttonVariants>) {
-  return <button className={cn(buttonVariants({ variant, size }), className)} {...props} />;
-}

@@ -1,6 +1,6 @@
 import type { Sql } from "@/lib/db";
 import { evictImageVariants } from "./image-serve.server";
-import { deleteR2Objects } from "./r2.server";
+import { clearCatalogCache } from "./catalog";
 
 /** Days a chat stays stored (unseen) once it is gone on both sides. */
 export const CHAT_RETENTION_DAYS = 60;
@@ -17,9 +17,17 @@ export const ACCOUNT_GRACE_DAYS = 30;
 export async function purgeUserData(
   sql: Sql,
   userId: string,
-  { deleteListings = true, includeAuth = true, forbidAdmin = false }: { deleteListings?: boolean; includeAuth?: boolean; forbidAdmin?: boolean } = {},
-): Promise<void> {
+  { deleteListings = true, includeAuth = true, forbidAdmin = false, onlyIfDue = false }: { deleteListings?: boolean; includeAuth?: boolean; forbidAdmin?: boolean; onlyIfDue?: boolean } = {},
+): Promise<boolean> {
   const evicted = await sql.transaction(async (tx) => {
+    if (onlyIfDue) {
+      // The sweep's candidate list is only a hint. A committed restore wins.
+      const due = await tx.query(
+        "select user_id from profiles where user_id=$1 and deletion_requested_at < now() - make_interval(days => $2) for update",
+        [userId, ACCOUNT_GRACE_DAYS],
+      );
+      if (!due.length) return null;
+    }
     if (forbidAdmin) {
       const cur = (await tx.query<{ role: string }>("select role from profiles where user_id = $1 for update", [userId]))[0];
       if (!cur) throw new Error("Kullanıcı bulunamadı.");
@@ -70,7 +78,7 @@ export async function purgeUserData(
       );
     }
 
-    const removedAvatars = await tx.query<{ r2_key: string | null }>(
+    await tx.query(
       "delete from user_avatars where user_id=$1 returning r2_key",
       [userId],
     );
@@ -83,9 +91,10 @@ export async function purgeUserData(
     }
     return {
       variantKeys: removedImages.flatMap((r) => [r.id, r.storage_key]),
-      r2Keys: [...removedImages.map((r) => r.r2_key), ...removedAvatars.map((r) => r.r2_key)],
     };
   });
+  if (!evicted) return false;
   if (evicted.variantKeys.length) evictImageVariants(evicted.variantKeys);
-  if (evicted.r2Keys.length) void deleteR2Objects(evicted.r2Keys);
+  clearCatalogCache();
+  return true;
 }

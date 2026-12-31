@@ -106,7 +106,7 @@ export default function SettingsScreen() {
     .filter((s) => s.items.length);
 
   const doSignOut = async () => {
-    const ok = await confirm({ title: 'Çıkış yapılsın mı?', message: 'Bu cihazdaki oturumunuz kapanacak.', confirmText: 'Çıkış yap', destructive: true });
+    const ok = await confirm({ title: 'Çıkış yapılsın mı?', message: 'Bu cihazdaki oturumunuz kapanacak ve bu hesaba ait kayıtlı ilan taslağı silinecek.', confirmText: 'Çıkış yap', destructive: true });
     if (!ok) return;
     try {
       await signOut();

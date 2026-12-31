@@ -50,14 +50,11 @@ export const Route = createFileRoute("/api/ota/publish/update")({
         const sql = await getSql();
         const bundles = Object.entries(data.platforms).filter((e): e is ["ios" | "android", z.infer<typeof PlatformBundle>] => Boolean(e[1]));
         const hashes = [...new Set(bundles.flatMap(([, b]) => [b.launchAsset.hash, ...b.assets.map((a) => a.hash)]))];
-        const found = await sql.query<{ hash: string }>("select hash from ota_assets where hash = any($1::text[])", [hashes]);
-        if (found.length !== hashes.length) {
-          return Response.json({ success: false, error: `${hashes.length - found.length} dosya sunucuda yok; önce dosyaları yükleyin.` }, { status: 409 });
-        }
-
         const groupId = newId("ota");
         const ids: Record<string, string> = {};
-        await sql.transaction(async (tx) => {
+        const missing = await sql.transaction(async (tx) => {
+          const found = await tx.query("select hash from ota_assets where hash = any($1::text[]) for key share", [hashes]);
+          if (found.length !== hashes.length) return hashes.length - found.length;
           for (const [platform, bundle] of bundles) {
             const id = crypto.randomUUID();
             ids[platform] = id;
@@ -67,7 +64,9 @@ export const Route = createFileRoute("/api/ota/publish/update")({
               [id, groupId, data.runtimeVersion, platform, data.channel, JSON.stringify(bundle.launchAsset), JSON.stringify(bundle.assets), JSON.stringify(data.expoClient), data.message, data.rollout, data.critical],
             );
           }
+          return 0;
         });
+        if (missing) return Response.json({ success: false, error: "Eksik dosya sayısı " + missing }, { status: 409 });
         try {
           const summary = `Uygulama güncellemesi yayınlandı (${data.runtimeVersion}, ${data.channel}, %${data.rollout})${data.message ? ` — ${data.message}` : ""}`.slice(0, 500);
           await sql.query(

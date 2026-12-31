@@ -13,10 +13,7 @@ import { AccountShell } from "@/components/account/AccountShell";
 
 export const Route = createFileRoute("/bildirimler")({
   head: () => ({
-    meta: [
-      { title: "Bildirimler | GeldeSat" },
-      { name: "robots", content: "noindex,nofollow" },
-    ],
+    meta: [{ title: "Bildirimler | GeldeSat" }, { name: "robots", content: "noindex,nofollow" }],
   }),
   component: Notes,
 });
@@ -36,6 +33,8 @@ function Notes() {
   const { user, isPending } = useCurrentUserState();
   const navigate = useNavigate();
   const [rows, setRows] = useState<Note[] | null>(null);
+  const [more, setMore] = useState(false);
+  const [loadingMore, setLoadingMore] = useState(false);
   const [failed, setFailed] = useState(false);
   const [attempt, setAttempt] = useState(0);
 
@@ -45,14 +44,9 @@ function Notes() {
     void myNotifications()
       .then((list) => {
         if (!alive) return;
-        // Show which ones are new on this visit, then count them as read.
         setFailed(false);
         setRows(list);
-        if (list.some((n) => !n.read)) {
-          void markNotificationsRead()
-            .then(() => setUnread((prev) => ({ ...prev, notifications: 0 })))
-            .catch(() => undefined);
-        }
+        setMore(list.length === 50);
       })
       .catch(() => alive && setFailed(true));
     return () => {
@@ -68,11 +62,32 @@ function Notes() {
     });
   }, [user]);
 
-  if (failed && !rows) return <AccountShell title="Bildirimler"><ErrorState message="Bildirimleriniz yüklenemedi." onRetry={() => { setFailed(false); setAttempt((n) => n + 1); }} /></AccountShell>;
+  if (failed && !rows)
+    return (
+      <AccountShell title="Bildirimler">
+        <ErrorState
+          message="Bildirimleriniz yüklenemedi."
+          onRetry={() => {
+            setFailed(false);
+            setAttempt((n) => n + 1);
+          }}
+        />
+      </AccountShell>
+    );
   if (isPending || (user && !rows)) return <BrandSpinner fullPage text="Bildirimleriniz yükleniyor…" />;
   if (!user || !rows) return <RedirectToSignIn />;
 
+  function mark(id?: string) {
+    void markNotificationsRead({ data: id ? { id } : { all: true } })
+      .then(({ unread }) => {
+        setUnread((prev) => ({ ...prev, notifications: unread }));
+        setRows((old) => old?.map((n) => (!id || n.id === id ? { ...n, read: true } : n)) ?? null);
+      })
+      .catch(() => setFailed(true));
+  }
+
   function open(n: Note) {
+    if (!n.read) mark(n.id);
     const link = n.link.trim();
     if (!link || link.startsWith("//")) return;
     // Notification links are site paths; external ones must be http(s).
@@ -94,14 +109,19 @@ function Notes() {
     <AccountShell
       title="Bildirimler"
       actions={
-        <button
-          type="button"
-          onClick={() => void navigate({ to: "/ayarlar/bildirimler" })}
-          className="grid size-10 place-items-center rounded-full hover:bg-elevated"
-          aria-label="Bildirim tercihleri"
-        >
-          <Settings className="size-5 text-muted" />
-        </button>
+        <>
+          <button type="button" className="text-xs text-primary" onClick={() => mark()}>
+            Tümünü okundu işaretle
+          </button>
+          <button
+            type="button"
+            onClick={() => void navigate({ to: "/ayarlar/bildirimler" })}
+            className="grid size-10 place-items-center rounded-full hover:bg-elevated"
+            aria-label="Bildirim tercihleri"
+          >
+            <Settings className="size-5 text-muted" />
+          </button>
+        </>
       }
     >
       {rows.length === 0 ? (
@@ -121,7 +141,12 @@ function Notes() {
                   onClick={() => open(n)}
                   className={cn("flex w-full items-start gap-3 p-4 text-left hover:bg-elevated", !n.read && "bg-primary/6")}
                 >
-                  <span className={cn("grid size-10 shrink-0 place-items-center rounded-full", n.read ? "bg-elevated text-muted" : "bg-primary/12 text-primary")}>
+                  <span
+                    className={cn(
+                      "grid size-10 shrink-0 place-items-center rounded-full",
+                      n.read ? "bg-elevated text-muted" : "bg-primary/12 text-primary",
+                    )}
+                  >
                     <Icon className="size-5" />
                   </span>
                   <span className="min-w-0 flex-1">
@@ -135,6 +160,30 @@ function Notes() {
             );
           })}
         </ul>
+      )}
+      {more && (
+        <button
+          type="button"
+          disabled={loadingMore}
+          className="w-full p-4 text-sm text-primary"
+          onClick={() => {
+            setLoadingMore(true);
+            void myNotifications({ data: { before: rows.at(-1)?.id } })
+              .then((page) => {
+                setRows((old) => [...(old ?? []), ...page.filter((n) => !old?.some((item) => item.id === n.id))]);
+                setMore(page.length === 50);
+              })
+              .catch(() => setFailed(true))
+              .finally(() => setLoadingMore(false));
+          }}
+        >
+          Daha eski bildirimler
+        </button>
+      )}
+      {failed && (
+        <button type="button" onClick={() => setAttempt((n) => n + 1)}>
+          Yeniden dene
+        </button>
       )}
     </AccountShell>
   );

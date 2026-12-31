@@ -49,6 +49,11 @@ function extraFiltersFromSearch(search: CatalogSearch): SavedSearchFilters {
   if (search.withPhotos === "1") out.withPhotos = "1";
   if (search.sellerType) out.sellerType = search.sellerType;
   if (search.priceDropped === "1") out.priceDropped = "1";
+  if (search.nearLat && search.nearLng) {
+    out.nearLat = Number(search.nearLat);
+    out.nearLng = Number(search.nearLng);
+    if (search.maxDistanceKm) out.maxDistanceKm = Number(search.maxDistanceKm);
+  }
   if (search.attrs) out.attrs = search.attrs;
   return out;
 }
@@ -132,7 +137,9 @@ export function SaveSearchButton({
             <DialogHeader>
               <DialogTitle>Aramayı kaydet</DialogTitle>
               <DialogDescription>
-                Bu arama kriterlerini kaydedin; isterseniz yeni ilan eklendiğinde bildirim alın.
+                {search.nearLat && search.nearLng
+                  ? "Kaydettiğinizde arama konumunuz da hesabınızda saklanır."
+                  : "Bu kriterlere uyan ilanlar için bildirim alabilirsiniz."}
               </DialogDescription>
             </DialogHeader>
             <div>

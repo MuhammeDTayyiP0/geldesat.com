@@ -45,7 +45,7 @@ export const VERSION_PATTERN = /^\d+\.\d+\.\d+$/;
  * `useFlag("…")` name is not listed, or a listed one is no longer read.
  */
 export const CODE_FLAGS: Record<string, string> = {
-  doping_enabled: "Doping / vitrin satışı ekranları.",
+  sohbet_esitleme_v2: "Kesilen bağlantılardan sonra sohbet değişikliklerini sayfa sayfa tamamlar.",
   ilan_teklif_ver: "İlan detay sayfasında doğrudan Teklif Ver düğmesi.",
   fiyat_dususu_vitrini: "Ana sayfada Fiyatı Düşenler şeridi.",
   satici_istatistikleri: "İlanlarım sayfasında görüntülenme, favori, mesaj ve telefon istatistikleri.",

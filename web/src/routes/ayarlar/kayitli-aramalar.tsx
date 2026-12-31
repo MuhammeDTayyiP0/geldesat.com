@@ -93,6 +93,9 @@ function toSearchParams(s: SavedSearch): CatalogSearch {
     withPhotos: filterString(s.filters, "withPhotos"),
     sellerType: filterString(s.filters, "sellerType"),
     priceDropped: filterString(s.filters, "priceDropped"),
+    nearLat: filterString(s.filters, "nearLat"),
+    nearLng: filterString(s.filters, "nearLng"),
+    maxDistanceKm: filterString(s.filters, "maxDistanceKm"),
     attrs: filterString(s.filters, "attrs"),
   };
   return parseSearch(raw);

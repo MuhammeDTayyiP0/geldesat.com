@@ -26,7 +26,7 @@ console.log(`Running ${tests.length} web test files (Windows-safe discovery):`);
 for (const testPath of tests) console.log(`  ${relative(root, testPath)}`);
 const result = spawnSync(
   process.execPath,
-  ["--import", "./scripts/test-register.mjs", "--test", ...tests],
+  ["--import", "./scripts/test-register.mjs", "--test", "--test-concurrency=4", ...tests],
   {
     cwd: root,
     stdio: "inherit",

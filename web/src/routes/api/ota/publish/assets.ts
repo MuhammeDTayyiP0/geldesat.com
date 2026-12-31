@@ -2,7 +2,7 @@ import { createFileRoute } from "@tanstack/react-router";
 import { getSql } from "@/lib/db";
 import { errorStatus } from "@/lib/server/errors";
 import { HASH_PATTERN, publishAuth, publishDenied, sha256Base64Url } from "@/lib/server/ota";
-import { deleteR2Objects, isR2Configured, putR2Object } from "@/lib/server/r2.server";
+import { isR2Configured, uploadMedia } from "@/lib/server/r2.server";
 import { BodyTooLargeError, limitedFormData, readJson } from "@/lib/server/request-body";
 
 const MAX_FILE_BYTES = 50 * 1024 * 1024;
@@ -63,20 +63,15 @@ export const Route = createFileRoute("/api/ota/publish/assets")({
           const data = new Uint8Array(await value.arrayBuffer());
           if (sha256Base64Url(data) !== hash) return Response.json({ success: false, error: `Dosya içeriği hash ile uyuşmuyor: ${hash}` }, { status: 400 });
           const contentType = safeAssetContentType(value.type);
-          const r2Key = isR2Configured() ? `ota/${hash}` : null;
+          const r2Key = isR2Configured() ? `ota/${hash}/${crypto.randomUUID()}` : null;
           if (r2Key) {
-            await putR2Object(r2Key, data, contentType, { timeoutMs: 60_000 });
+            await uploadMedia(sql, r2Key, data, contentType, { timeoutMs: 60_000 });
           }
-          try {
-            await sql.query(
-              "insert into ota_assets (hash, content_type, data, r2_key, byte_size) values ($1, $2, $3, $4, $5) on conflict (hash) do nothing",
-              [hash, contentType, r2Key ? null : Buffer.from(data), r2Key, data.byteLength],
-            );
-          } catch (err) {
-            if (r2Key) void deleteR2Objects([r2Key]);
-            throw err;
-          }
-          stored += 1;
+          const inserted = await sql.query(
+            "insert into ota_assets (hash, content_type, data, r2_key, byte_size) values ($1, $2, $3, $4, $5) on conflict (hash) do nothing returning hash",
+            [hash, contentType, r2Key ? null : Buffer.from(data), r2Key, data.byteLength],
+          );
+          stored += inserted.length;
         }
         return Response.json({ success: true, stored });
       },

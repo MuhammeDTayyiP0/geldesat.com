@@ -93,7 +93,7 @@ function searchParamsFor(item: SavedSearch): Record<string, string> {
   if (item.max_price != null) params.maxPrice = String(item.max_price);
   const f = item.filters ?? {};
   if (typeof f.neighborhood === 'string' && f.neighborhood) params.neighborhood = f.neighborhood;
-  for (const key of ['minYear', 'maxYear', 'minKm', 'maxKm', 'minM2', 'maxM2'] as const) {
+  for (const key of ['nearLat', 'nearLng', 'maxDistanceKm', 'minYear', 'maxYear', 'minKm', 'maxKm', 'minM2', 'maxM2'] as const) {
     const val = filterStr(f, key);
     if (val) params[key] = val;
   }

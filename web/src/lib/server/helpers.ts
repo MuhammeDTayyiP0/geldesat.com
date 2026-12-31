@@ -1,4 +1,4 @@
-import { getSql } from "@/lib/db";
+import { getSql, type Sql } from "@/lib/db";
 import { asIso, asJson, listingNoFromSlug, newId, num } from "@/lib/utils";
 import { resolveNotifyPrefs, type NotifyChannelPrefs, type PhoneVisibility } from "@/lib/notification-prefs";
 import { isInQuietHours, resolveUserPrefs } from "@/lib/user-prefs";
@@ -416,6 +416,44 @@ export async function notify(userId: string, type: string, title: string, body: 
 export async function notifyMany(items: readonly NotifyItem[]): Promise<void> {
   if (!items.length) return;
   const sql = await getSql();
+  if (items.length <= 250) {
+    const deliver = await writeNotifications(sql,items);
+    deliver(sql);
+    return;
+  }
+  const batch = crypto.randomUUID();
+  await sql.query(
+    `insert into pending_notifications(batch_id,user_id,kind,title,body,link)
+     select $1,p.user_id,x.kind,x.title,x.body,x.link
+     from unnest($2::text[],$3::text[],$4::text[],$5::text[],$6::text[]) x(uid,kind,title,body,link)
+     join profiles p on p.user_id=x.uid`,
+    [batch,items.map(i=>i.userId),items.map(i=>i.type),items.map(i=>i.title),items.map(i=>i.body),items.map(i=>i.link)],
+  );
+  await drainNotifications(sql,batch);
+}
+
+export async function drainNotifications(sql:Sql,batch?:string) {
+  let count=0;
+  // Limit the background sweep. A freshly queued batch is normally processed immediately.
+  while (batch || count<2500) {
+    const page = await sql.transaction(async tx=>{
+      const items=await tx.query<NotifyItem>(
+        `delete from pending_notifications where id in (
+          select id from pending_notifications where ($1::text is null or batch_id=$1)
+          order by id limit 250 for update skip locked
+        ) returning user_id as "userId",kind as type,title,body,link`,[batch ?? null],
+      );
+      if (!items.length) return null;
+      return {n:items.length,deliver:await writeNotifications(tx,items)};
+    });
+    if (!page) break;
+    count+=page.n;
+    page.deliver(sql);
+  }
+  return count;
+}
+
+async function writeNotifications(sql:Sql,items:readonly NotifyItem[]) {
   const userIds = [...new Set(items.map((item) => item.userId))];
   const prefRows = await sql.query<{ user_id: string; notify_prefs: unknown; user_prefs: unknown }>(
     "select user_id, notify_prefs, user_prefs from profiles where user_id = any($1::text[])",
@@ -458,16 +496,11 @@ export async function notifyMany(items: readonly NotifyItem[]): Promise<void> {
        select * from unnest($1::text[], $2::text[], $3::text[], $4::text[], $5::text[], $6::text[])`,
       [inappIds, inappUsers, inappTypes, inappTitles, inappBodies, inappLinks],
     );
-    for (const uid of new Set(inappUsers)) {
-      broadcastUserInbox(uid, { type: "notification" });
-    }
   }
-
-  if (pushItems.length) {
-    // Push delivery is best effort and runs after the answer: a slow or broken Expo
-    // must neither fail nor delay the action that created the notification.
-    void sendPushMany(sql, pushItems);
-  }
+  return (db:Sql) => {
+    for (const uid of new Set(inappUsers)) broadcastUserInbox(uid, { type: "notification" });
+    if (pushItems.length) void sendPushMany(db,pushItems).catch(err=>console.warn("[push] delivery failed",err));
+  };
 }
 
 const ALLOWED_UPLOAD_PATH = /^\/uploads\/[-a-zA-Z0-9_.]+\.(webp|jpg|jpeg|png)$/i;
@@ -522,7 +555,7 @@ export function listingSelect(extra = "", onlyCover = false) {
     c.name as category_name, c.slug as category_slug,
     coalesce(p.display_name, 'Satıcı') as seller_name,
     s.name as store_name, s.slug as store_slug,
-    (select ph.price from price_history ph where ph.listing_id = l.id and ph.price > l.price order by ph.recorded_at desc limit 1) as previous_price
+    (select ph.price from current_price_history ph where ph.listing_id = l.id and ph.price > l.price order by ph.recorded_at desc limit 1) as previous_price
     ${extra}
   `;
 }

@@ -33,10 +33,12 @@ let running = false;
  * while the user is online, and at most every few hours per user. Runs at most
  * every 10 minutes, piggybacking on regular traffic like the other sweeps.
  */
-export async function sweepMessageDigests(force = false): Promise<number> {
-  if (!mailConfigured || running || (!force && Date.now() - lastRun < 10 * 60_000)) return 0;
+export async function sweepMessageDigests(force = false, stats = {processed:0,skipped:0,failed:0}): Promise<number | false> {
+  if (running) return false;
+  if (!mailConfigured || (!force && Date.now() - lastRun < 10 * 60_000)) return 0;
   running = true;
   let sent = 0;
+  let failed = 0;
   try {
     const sql = await getSql();
     const due = await sql.query<{ user_id: string; email: string; name: string }>(
@@ -54,7 +56,7 @@ export async function sweepMessageDigests(force = false): Promise<number> {
     lastRun = Date.now();
 
     for (const user of due) {
-      if (isOnline(user.user_id)) continue;
+      if (isOnline(user.user_id)) { stats.skipped++; continue; }
       // Phase 1: lock, verify freshness, read pending chats, and claim the timestamp before releasing the DB connection.
       const claim = await sql.transaction(async (tx) => {
         const lock = await tx.query<{ ok: boolean }>("select pg_try_advisory_xact_lock(hashtext('digest:' || $1)) as ok", [user.user_id]);
@@ -87,7 +89,7 @@ export async function sweepMessageDigests(force = false): Promise<number> {
         );
         return { chats, prevSentAt: fresh[0].last_message_email_at ?? null, claimedAt: stamped[0]?.last_message_email_at };
       });
-      if (!claim || !claim.claimedAt) continue;
+      if (!claim || !claim.claimedAt) { stats.skipped++; continue; }
       // Phase 2: perform SMTP I/O outside any DB transaction; restore the previous stamp if sending fails.
       try {
         await sendMessageDigestMail({
@@ -103,8 +105,9 @@ export async function sweepMessageDigests(force = false): Promise<number> {
           inboxUrl: `${BASE_URL}/mesajlar`,
           settingsUrl: `${BASE_URL}/ayarlar/bildirimler`,
         });
-        sent += 1;
+        stats.processed = ++sent;
       } catch (err) {
+        stats.failed = ++failed;
         console.error("[digest] mail failed", user.user_id, err);
         await sql
           .query("update profiles set last_message_email_at = $2 where user_id = $1 and last_message_email_at = $3", [
@@ -115,6 +118,7 @@ export async function sweepMessageDigests(force = false): Promise<number> {
           .catch(() => undefined);
       }
     }
+    if (failed) throw new Error("Gönderilemeyen özet sayısı " + failed);
     return sent;
   } finally {
     running = false;

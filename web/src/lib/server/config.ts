@@ -1,12 +1,10 @@
 import { createServerFn } from "@tanstack/react-start";
 import { getSql } from "@/lib/db";
 import { asJson } from "@/lib/utils";
-import { evaluateFlags, fullRule, normalizeFlags, type FlagPlatform, type FlagRules } from "@/lib/flags";
+import { evaluateFlags, normalizeFlags, type FlagPlatform, type FlagRules } from "@/lib/flags";
 
 /** Flags a fresh database starts with (the admin panel stores the real set under `features`). */
-export const DEFAULT_FLAGS: FlagRules = {
-  doping_enabled: fullRule(false, "Doping / vitrin satışı ekranları."),
-};
+export const DEFAULT_FLAGS: FlagRules = {};
 
 const CONFIG_TTL_MS = 60_000;
 const configCache = new Map<string, { value: unknown; at: number }>();
@@ -101,6 +99,8 @@ export async function resolveFlags(req: FlagRequest): Promise<Record<string, boo
       appVersion: req.appVersion ?? null,
       isAdmin,
     });
+    // Sales are unavailable on the server. Do not advertise a checkout to old clients.
+    delete flags.doping_enabled;
     // Only what is on leaves the server: an off flag reads as false anyway, and
     // its name would announce what is coming.
     return Object.fromEntries(Object.entries(flags).filter(([, on]) => on));

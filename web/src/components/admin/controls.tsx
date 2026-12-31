@@ -1,7 +1,8 @@
+import { ConfirmContext, useDebounced, type DialogState, type ConfirmOptions, type PromptOptions } from "./dialog-hooks";
 import * as DialogPrimitive from "@radix-ui/react-dialog";
 import { errorText } from "@/lib/error-text";
 import * as MenuPrimitive from "@radix-ui/react-dropdown-menu";
-import { createContext, useCallback, useContext, useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 import { AlertTriangle, ChevronLeft, ChevronRight, Inbox, Loader2, MoreHorizontal, Search, X } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
@@ -214,14 +215,6 @@ export function SkeletonRows({ rows = 6, className }: { rows?: number; className
 
 /* ───────────────────────────── Inputs ───────────────────────────── */
 
-export function useDebounced<T>(value: T, ms = 300): T {
-  const [v, setV] = useState(value);
-  useEffect(() => {
-    const t = setTimeout(() => setV(value), ms);
-    return () => clearTimeout(t);
-  }, [value, ms]);
-  return v;
-}
 
 /** Search box that reports its value after the user stops typing. */
 export function SearchInput({
@@ -727,32 +720,6 @@ export function SheetHeader({ children, onClose }: { children: ReactNode; onClos
 
 /* ───────────────────────────── Confirm / prompt ───────────────────────────── */
 
-type ConfirmOptions = {
-  title: string;
-  body?: ReactNode;
-  confirmLabel?: string;
-  danger?: boolean;
-};
-
-type PromptOptions = ConfirmOptions & {
-  label?: string;
-  placeholder?: string;
-  presets?: string[];
-  defaultValue?: string;
-  required?: boolean;
-  multiline?: boolean;
-  inputType?: "text" | "password";
-};
-
-type DialogState =
-  | ({ kind: "confirm"; resolve: (v: boolean) => void } & ConfirmOptions)
-  | ({ kind: "prompt"; resolve: (v: string | null) => void } & PromptOptions);
-
-const ConfirmContext = createContext<{
-  confirm: (o: ConfirmOptions) => Promise<boolean>;
-  prompt: (o: PromptOptions) => Promise<string | null>;
-} | null>(null);
-
 /** `confirm()` / `prompt()` as promises, rendered with the console's own dialog. */
 export function ConfirmProvider({ children }: { children: ReactNode }) {
   const [state, setState] = useState<DialogState | null>(null);
@@ -860,11 +827,6 @@ export function ConfirmProvider({ children }: { children: ReactNode }) {
   );
 }
 
-export function useConfirm() {
-  const ctx = useContext(ConfirmContext);
-  if (!ctx) throw new Error("useConfirm must be used inside ConfirmProvider");
-  return ctx;
-}
 
 /* ───────────────────────────── Misc ───────────────────────────── */
 

@@ -150,14 +150,20 @@ export const checkReviewEligibility = createServerFn({ method: "POST" })
     };
   });
 
+export async function notificationPage(sql: Pick<Awaited<ReturnType<typeof getSql>>, "query">, userId:string, before?: string) {
+  return sql.query<Record<string,unknown>>(
+    `select id,type,title,body,link,read_at,created_at from notifications
+     where user_id=$1 and ($2::text is null or (created_at,id) <
+       (select created_at,id from notifications where user_id=$1 and id=$2))
+     order by created_at desc,id desc limit 50`, [userId,before ?? null],
+  );
+}
+
 export const myNotifications = createServerFn({ method: "GET" })
   .middleware([authMiddleware])
-  .handler(async ({ context }) => {
-    const sql = await getSql();
-    const rows = await sql.query<Record<string, unknown>>(
-      "select * from notifications where user_id=$1 order by created_at desc limit 50",
-      [context.userId],
-    );
+  .validator(z.object({before:z.string().max(128).optional()}).optional())
+  .handler(async ({ context, data }) => {
+    const rows = await notificationPage(await getSql(), context.userId, data?.before);
     return rows.map((n) => ({
       id: String(n.id),
       type: String(n.type),
@@ -171,10 +177,13 @@ export const myNotifications = createServerFn({ method: "GET" })
 
 export const markNotificationsRead = createServerFn({ method: "POST" })
   .middleware([authMiddleware])
-  .handler(async ({ context }) => {
+  .validator(z.object({id:z.string().min(1).max(128)}).or(z.object({all:z.literal(true)})))
+  .handler(async ({ context, data }) => {
     const sql = await getSql();
-    await sql.query("update notifications set read_at=now() where user_id=$1 and read_at is null", [context.userId]);
-    return { ok: true };
+    await sql.query("update notifications set read_at=now() where user_id=$1 and read_at is null and ($2::text is null or id=$2)",
+      [context.userId, "id" in data ? data.id : null]);
+    const [row] = await sql.query<{n:number}>("select count(*)::int as n from notifications where user_id=$1 and read_at is null", [context.userId]);
+    return { unread:row.n };
   });
 
 export const unreadCount = createServerFn({ method: "GET" })

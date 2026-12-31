@@ -13,6 +13,7 @@ export type ChatMessagePayload = {
 };
 
 export type ChatEvent =
+  | { type: "sync"; conversationId: string }
   | {
       type: "message";
       conversationId: string;
@@ -58,18 +59,33 @@ export type UserInboxEvent =
 // Global event bus surviving HMR in development
 const globalRef = globalThis as typeof globalThis & {
   __geldesatChatBus__?: EventEmitter;
+  __geldesatPeers__?: RemotePresence;
+  __geldesatRelay__?: (event: RelayEvent) => void;
   __geldesatPresence__?: { online: Map<string, number>; viewing: Map<string, Map<string, number>> };
   __geldesatSseStreams__?: Map<string, Set<() => void>>;
 };
 
-export const chatBus = (globalRef.__geldesatChatBus__ ??= new EventEmitter());
-chatBus.setMaxListeners(0);
+function createBus() {
+  const bus = new EventEmitter();
+  bus.setMaxListeners(0);
+  return bus;
+}
+// Server functions share modules with the client until tree-shaking.
+export const chatBus = import.meta.env?.SSR === false ? undefined : (globalRef.__geldesatChatBus__ ??= createBus());
+
+type PeerStatus = { type: "presence"; userId: string; threads: string[] | null };
+export type RelayEvent =
+  | PeerStatus
+  | { type: "disconnect" | "notification" | "inbox_ping"; userId: string }
+  | { type: "sync"; conversationId: string }
+  | { type: "typing"; conversationId: string; userId: string };
 
 export const MAX_GLOBAL_SSE_STREAMS = 2000;
 let activeStreamCount = 0;
 
 export function broadcastChatMessage(conversationId: string, message: ChatMessagePayload) {
-  chatBus.emit(`chat:${conversationId}`, {
+  globalRef.__geldesatRelay__?.({ type: "sync", conversationId });
+  chatBus?.emit(`chat:${conversationId}`, {
     type: "message",
     conversationId,
     message,
@@ -77,11 +93,13 @@ export function broadcastChatMessage(conversationId: string, message: ChatMessag
 }
 
 export function broadcastChatUpdate(conversationId: string, message: ChatMessagePayload) {
-  chatBus.emit(`chat:${conversationId}`, { type: "message_update", conversationId, message });
+  globalRef.__geldesatRelay__?.({ type: "sync", conversationId });
+  chatBus?.emit(`chat:${conversationId}`, { type: "message_update", conversationId, message });
 }
 
 export function broadcastChatRead(conversationId: string, reads: { id: string; read_at: string }[]) {
-  chatBus.emit(`chat:${conversationId}`, {
+  globalRef.__geldesatRelay__?.({ type: "sync", conversationId });
+  chatBus?.emit(`chat:${conversationId}`, {
     type: "read",
     conversationId,
     reads,
@@ -89,17 +107,16 @@ export function broadcastChatRead(conversationId: string, reads: { id: string; r
 }
 
 export function broadcastTyping(conversationId: string, userId: string) {
-  chatBus.emit(`chat:${conversationId}`, { type: "typing", conversationId, userId });
+  globalRef.__geldesatRelay__?.({ type: "typing", conversationId, userId });
+  chatBus?.emit(`chat:${conversationId}`, { type: "typing", conversationId, userId });
 }
 
 export function broadcastUserInbox(userId: string, event: UserInboxEvent) {
-  chatBus.emit(`user:${userId}`, event);
+  globalRef.__geldesatRelay__?.({ type: event.type === "notification" ? "notification" : "inbox_ping", userId });
+  chatBus?.emit(`user:${userId}`, event);
 }
 
-/*
- * Presence, from open chat streams (one per browser tab). In-process like the
- * bus itself, which matches the single Node process GeldeSat runs as.
- */
+// Local tab counts are kept separately from expiring remote snapshots.
 const presence = (globalRef.__geldesatPresence__ ??= { online: new Map(), viewing: new Map() });
 
 /** Register an open stream; returns the function that unregisters it. */
@@ -110,6 +127,7 @@ export function trackPresence(userId: string, conversationId: string | null): ()
     threads.set(conversationId, (threads.get(conversationId) ?? 0) + 1);
     presence.viewing.set(userId, threads);
   }
+  announce(userId);
   let done = false;
   return () => {
     if (done) return;
@@ -124,16 +142,17 @@ export function trackPresence(userId: string, conversationId: string | null): ()
       else threads?.delete(conversationId);
       if (threads && !threads.size) presence.viewing.delete(userId);
     }
+    announce(userId);
   };
 }
 
 export function isOnline(userId: string): boolean {
-  return presence.online.has(userId);
+  return presence.online.has(userId) || remote.has(userId);
 }
 
 /** True while the user has this chat open in some tab (so a notification would be noise). */
 export function isViewingConversation(userId: string, conversationId: string): boolean {
-  return Boolean(presence.viewing.get(userId)?.has(conversationId));
+  return Boolean(presence.viewing.get(userId)?.has(conversationId)) || remote.has(userId, conversationId);
 }
 
 const MAX_SSE_PER_USER = 8;
@@ -170,6 +189,11 @@ export function registerUserStream(userId: string, close: () => void): (() => vo
 
 /** Force-close all active SSE streams for `userId` (e.g. on ban or session revocation). */
 export function disconnectUserStreams(userId: string): void {
+  globalRef.__geldesatRelay__?.({ type: "disconnect", userId });
+  closeLocalStreams(userId);
+}
+
+function closeLocalStreams(userId: string): void {
   const set = userStreams.get(userId);
   if (!set) return;
   userStreams.delete(userId);
@@ -180,5 +204,67 @@ export function disconnectUserStreams(userId: string): void {
     } catch {
       // already closed
     }
+  }
+}
+
+export class RemotePresence {
+  private entries = new Map<string, Map<string, { until: number; threads: string[] }>>();
+  update(peer: string, event: PeerStatus, now = Date.now()) {
+    const sessions = this.entries.get(event.userId) ?? new Map();
+    if (event.threads) sessions.set(peer, { until: now + 65_000, threads: event.threads });
+    else sessions.delete(peer);
+    if (sessions.size) this.entries.set(event.userId, sessions);
+    else this.entries.delete(event.userId);
+  }
+  has(userId: string, thread?: string, now = Date.now()) {
+    const sessions = this.entries.get(userId);
+    if (!sessions) return false;
+    let active = false;
+    for (const [peer, state] of sessions) {
+      if (state.until <= now) sessions.delete(peer);
+      else if (!thread || state.threads.includes(thread)) active = true;
+    }
+    if (!sessions.size) this.entries.delete(userId);
+    return active;
+  }
+  sweep() {
+    for (const id of this.entries.keys()) this.has(id);
+  }
+}
+
+const remote = (globalRef.__geldesatPeers__ ??= new RemotePresence());
+function announce(userId: string) {
+  globalRef.__geldesatRelay__?.({
+    type: "presence",
+    userId,
+    threads: presence.online.has(userId) ? [...(presence.viewing.get(userId)?.keys() ?? [])] : null,
+  });
+}
+export function refreshPresence() {
+  remote.sweep();
+  for (const id of presence.online.keys()) announce(id);
+}
+
+export function installRelay(send: (event: RelayEvent) => void) {
+  globalRef.__geldesatRelay__ = send;
+}
+
+// Remote events only invalidate local data. Clients re-read through the authenticated API.
+export function receiveRelay(peer: string, event: RelayEvent) {
+  switch (event.type) {
+    case "presence":
+      remote.update(peer, event);
+      break;
+    case "disconnect":
+      closeLocalStreams(event.userId);
+      break;
+    case "sync":
+    case "typing":
+      chatBus?.emit(`chat:${event.conversationId}`, event);
+      break;
+    case "inbox_ping":
+    case "notification":
+      chatBus?.emit(`user:${event.userId}`, { type: event.type });
+      break;
   }
 }

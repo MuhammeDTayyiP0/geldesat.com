@@ -1,3 +1,4 @@
+import { accountPages } from '@/lib/account-pages';
 import { Platform } from 'react-native';
 import { request, rpc, toQuery } from './client';
 import { buildImageForm, UPLOAD_HEADER, type LocalImage } from './uploadForm';
@@ -51,7 +52,7 @@ export const catalog = {
     rpc<CategoryPriceStats | null>('getCategoryPriceStats', data),
   search: (filters: SearchFilters) => rpc<SearchResult>('searchCatalogWithContext', filters),
   /** Same visibility and sort rules as search; used for home rails. */
-  listings: (params: SearchFilters & { offset?: number }) =>
+  listings: (params: Omit<SearchFilters, "sort"> & { offset?: number; sort?: SearchFilters["sort"] | "newest" }) =>
     request<{ listings: Listing[]; total: number; pages?: number }>(`/api/mobile/listings${toQuery(params)}`, { auth: false }),
   homeRails: () =>
     rpc<{ urgent: Listing[]; featured: Listing[]; latest: Listing[]; latestPages: number; priceDropped: Listing[] }>('homeListings'),
@@ -101,7 +102,7 @@ export const listings = {
 // ─── My listings ────────────────────────────────────────────────────────────
 
 export const myListings = {
-  list: () => request<{ listings: Listing[] }>('/api/mobile/my-listings').then((r) => r.listings),
+  list: () => accountPages<Listing>((before) => request<{ listings: Listing[] }>('/api/mobile/my-listings'+toQuery({paged:'1',before})).then((r) => r.listings)),
   forEdit: (id: string) => rpc<ListingForEdit>('getListingForEdit', { id }),
   save: (input: ListingInput) =>
     request<{ id: string; slug: string; status: string }>('/api/mobile/my-listings', { method: 'POST', body: input }),
@@ -120,8 +121,8 @@ export const account = {
   updateStore: (data: { name: string; description?: string; city?: string; phone?: string }) =>
     rpc<{ id: string; slug: string }>('upsertStore', data),
   counts: () => rpc<{ notifications: number; messages: number; admin: boolean }>('unreadCount'),
-  notifications: () => request<{ notifications: AppNotification[]; unread: number }>('/api/mobile/notifications'),
-  markNotificationsRead: () => request('/api/mobile/notifications', { method: 'POST', body: {} }),
+  notifications: (before?:string) => request<{ notifications: AppNotification[]; unread: number }>('/api/mobile/notifications'+toQuery({before})),
+  markNotificationsRead: (id?:string) => request('/api/mobile/notifications', { method: 'POST', body: {action:'mark-read', id} }),
   registerPush: (token: string) =>
     request('/api/mobile/notifications', {
       method: 'POST',
@@ -223,16 +224,16 @@ export const savedSearches = {
 // ─── Chat ───────────────────────────────────────────────────────────────────
 
 export const chat = {
-  inbox: () => rpc<Conversation[]>('listConversations'),
+  inbox: () => accountPages<Conversation>((before) => rpc<Conversation[]>('listConversations',{paged:true,before})),
   thread: (conversationId: string) => rpc<Thread>('getThread', { conversationId }),
   older: (conversationId: string, before: string) =>
     rpc<{ messages: ChatMessage[]; hasMore: boolean }>('loadOlderMessages', { conversationId, before }),
   around: (conversationId: string, messageId: string) =>
     rpc<{ messages: ChatMessage[]; hasMoreBefore: boolean; hasMoreAfter: boolean }>('loadAroundMessage', { conversationId, messageId }),
-  poll: (conversationId: string, after: string) =>
-    rpc<{ messages: ChatMessage[]; reads: { id: string; read_at: string }[]; other_online: boolean; other_last_seen: string | null }>(
+  poll: (conversationId: string, after: string, paged = false, cursor?: {at:string;id:string}) =>
+    rpc<{ syncFrom?:string;cursor?:{at:string;id:string}|null; messages: ChatMessage[]; reads: { id: string; read_at: string }[]; other_online: boolean; other_last_seen: string | null }>(
       'pollThread',
-      { conversationId, after },
+      { conversationId, after, paged, cursor },
     ),
   markRead: (conversationId: string) => rpc('markThreadRead', { conversationId }),
   typing: (conversationId: string) => rpc('sendTyping', { conversationId }),

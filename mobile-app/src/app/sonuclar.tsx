@@ -146,6 +146,9 @@ export default function ResultsScreen() {
         maxKm: params.maxKm,
         minM2: params.minM2,
         maxM2: params.maxM2,
+        nearLat: params.nearLat,
+        nearLng: params.nearLng,
+        maxDistanceKm: params.maxDistanceKm,
         attrs: params.attrs,
         urgent: params.urgent,
         featured: params.featured,
@@ -171,6 +174,9 @@ export default function ResultsScreen() {
     params.maxKm,
     params.minM2,
     params.maxM2,
+    params.nearLat,
+    params.nearLng,
+    params.maxDistanceKm,
     params.attrs,
     params.urgent,
     params.featured,
@@ -257,6 +263,11 @@ export default function ResultsScreen() {
   const saveMutation = useMutation({
     mutationFn: () => {
       const extraFilters: SavedSearchFilters = {};
+      if (searchKey.nearLat != null && searchKey.nearLng != null) {
+        extraFilters.nearLat = searchKey.nearLat;
+        extraFilters.nearLng = searchKey.nearLng;
+        if (searchKey.maxDistanceKm != null) extraFilters.maxDistanceKm = searchKey.maxDistanceKm;
+      }
       if (searchKey.neighborhood) extraFilters.neighborhood = searchKey.neighborhood;
       if (searchKey.minYear != null) extraFilters.minYear = searchKey.minYear;
       if (searchKey.maxYear != null) extraFilters.maxYear = searchKey.maxYear;
@@ -548,7 +559,7 @@ export default function ResultsScreen() {
         visible={sheet === 'save'}
         onClose={() => setSheet(null)}
         title="Aramayı kaydet"
-        subtitle="Bu kriterlere uyan yeni ilanlar için bildirim alın"
+        subtitle={nearOn ? 'Kaydettiğinizde arama konumunuz da hesabınızda saklanır.' : 'Bu kriterlere uyan ilanlar için bildirim alın'}
       >
         <Input
           label="Arama adı"

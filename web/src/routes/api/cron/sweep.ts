@@ -28,25 +28,29 @@ export const Route = createFileRoute("/api/cron/sweep")({
           import("@/lib/server/message-digest"),
         ]);
         const results: Record<string, string> = {};
+        const counts: Record<string, { processed: number; skipped: number; failed: number }> = {};
         for (const [name, run] of [
-          ["expiry", () => sweepExpiryReminders(true)],
-          ["retention", () => sweepRetention(true)],
-          ["digest", () => sweepMessageDigests(true)],
+          ["expiry", sweepExpiryReminders],
+          ["retention", sweepRetention],
+          ["digest", sweepMessageDigests],
         ] as const) {
+          const stats = (counts[name] = { processed: 0, skipped: 0, failed: 0 });
           try {
-            await run();
-            results[name] = "ok";
+            const result = await run(true, stats);
+            if (result === false) stats.skipped++;
+            results[name] = result === false ? "skipped" : "ok";
           } catch (err) {
             console.error(`[cron] ${name} failed`, err);
+            if (!stats.failed) stats.failed++;
             results[name] = "error";
           }
         }
-        const ok = Object.values(results).every((r) => r === "ok");
-        if (ok) await setAppConfig("cron_last_run", new Date().toISOString()).catch(() => undefined);
-        return Response.json(
-          { ok, results },
-          { status: ok ? 200 : 500, headers: { "Cache-Control": "private, no-store" } },
-        );
+        const ok = !Object.values(results).includes("error");
+        await setAppConfig("cron_last_result", { ok, results, counts });
+        if (Object.values(results).every((r) => r === "ok")) {
+          await setAppConfig("cron_last_run", new Date().toISOString());
+        }
+        return Response.json({ ok, results, counts }, { status: ok ? 200 : 500, headers: { "Cache-Control": "private, no-store" } });
       },
     },
   },

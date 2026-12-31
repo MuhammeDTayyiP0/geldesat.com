@@ -1,3 +1,4 @@
+import { useFlag } from "@/lib/use-flag";
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { errorText } from "@/lib/error-text";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
@@ -185,6 +186,7 @@ function Thread() {
   const box = useRef<HTMLTextAreaElement>(null);
   const fileRef = useRef<HTMLInputElement>(null);
   const lastRef = useRef<string | undefined>(undefined);
+  const paged = useFlag("sohbet_esitleme_v2");
   const syncedFromRef = useRef<string | null>(null);
   const stickRef = useRef(true);
   const lastTypingSent = useRef(0);
@@ -307,7 +309,7 @@ function Thread() {
         setOnline(t.conversation.other_online);
         setLastSeen(t.conversation.other_last_seen);
         lastRef.current = t.messages.at(-1)?.created_at ?? new Date().toISOString();
-        syncedFromRef.current = new Date(Date.now() - 2 * 60_000).toISOString();
+        syncedFromRef.current = t.syncFrom ?? new Date(Date.now() - 2 * 60_000).toISOString();
         const startAtUnread = Boolean(t.firstUnreadId && t.firstUnreadId !== t.messages[0]?.id);
         stickRef.current = !startAtUnread;
         setLoading(false);
@@ -326,7 +328,11 @@ function Thread() {
 
     const unsubscribe = subscribeChatStream((data) => {
       if (stop) return;
-      if (data.type === "stream_resumed") {
+      if (data.type === "sync" && detachedRef.current) {
+        setNewWhileDetached(true);
+        return;
+      }
+      if (data.type === "stream_resumed" || data.type === "sync") {
         onVisible();
         return;
       }
@@ -360,14 +366,20 @@ function Thread() {
     }, id);
 
     // Catch up first, so "Görüldü" only goes out for messages that are really on screen.
+    let pendingSync: Promise<boolean> | undefined;
     const catchUp = () => {
+      if (pendingSync) return pendingSync;
       const after = syncedFromRef.current ?? lastRef.current;
-      if (!visible() || !after || detachedRef.current) return Promise.resolve();
+      if (!visible() || !after || detachedRef.current) return Promise.resolve(false);
+      syncedFromRef.current = after;
       const startedAt = new Date(Date.now() - 2 * 60_000).toISOString();
-      return pollThread({ data: { conversationId: id, after } })
-        .then((extra) => {
-          if (stop) return;
-          syncedFromRef.current = startedAt;
+      const fetchChanges = async () => {
+        let cursor: {at:string;id:string} | undefined;
+        let next: string | undefined;
+        do {
+          const extra = await pollThread({ data: { conversationId: id, after, paged, cursor } });
+          next ??= extra.syncFrom ?? startedAt;
+          if (stop || detachedRef.current || syncedFromRef.current !== after) return false;
           merge(extra.messages);
           if (extra.reads.length) {
             const map = new Map(extra.reads.map((r) => [r.id, r.read_at]));
@@ -375,13 +387,19 @@ function Thread() {
           }
           setOnline(extra.other_online);
           setLastSeen(extra.other_last_seen);
-        })
-        .catch(() => undefined);
+          cursor = paged ? extra.cursor ?? undefined : undefined;
+        } while (cursor && !stop);
+        if (stop || syncedFromRef.current !== after) return false;
+        syncedFromRef.current = next;
+        return true;
+      };
+      pendingSync = fetchChanges().catch(() => false).finally(() => { pendingSync = undefined; });
+      return pendingSync;
     };
     const onVisible = () => {
       if (!visible()) return;
-      void catchUp().then(() => {
-        if (stickRef.current) markRead();
+      void catchUp().then((complete) => {
+        if (complete && visible() && stickRef.current && !detachedRef.current) markRead();
       });
     };
     document.addEventListener("visibilitychange", onVisible);
@@ -399,7 +417,7 @@ function Thread() {
       document.removeEventListener("visibilitychange", onVisible);
       window.removeEventListener("focus", onVisible);
     };
-  }, [id, userId, merge, markRead, reloadKey]);
+  }, [id, userId, merge, markRead, reloadKey, paged]);
 
   // Re-render when the typing indicator expires.
   useEffect(() => {

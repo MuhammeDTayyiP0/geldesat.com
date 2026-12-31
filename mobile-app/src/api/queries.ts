@@ -58,6 +58,12 @@ export const keys = {
   templates: ['templates'] as const,
 };
 
+export function invalidateOwnerListings() {
+  for (const queryKey of [keys.myListings, keys.stats, keys.roots, keys.cityCounts, ['rail'], ['search'], ['mapListings'], ['forEdit']]) {
+    void queryClient.invalidateQueries({ queryKey });
+  }
+}
+
 export function useMe() {
   const session = useSession();
   return useQuery({

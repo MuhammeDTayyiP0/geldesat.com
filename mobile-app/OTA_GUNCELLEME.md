@@ -36,7 +36,7 @@ npm run ota -- --message "İlan kartı yenilendi"
 |---|---|
 | `--channel preview` | Sadece test APK'larına (eas `preview` profili) gönderir. Önce burada deneyin. |
 | `--rollout 10` | Cihazların sadece %10'una gönderir. Sorun yoksa panelden %100 yapın. |
-| `--critical` | Telefon güncellemeyi indirir indirmez uygulamayı yeniden başlatır (acil hata düzeltmeleri için). |
+| `--critical` | İndirme bitince kullanıcıya yeniden başlatma seçeneği sunar. Kullanıcı “Sonra” diyebilir. |
 | `--platform android` | Sadece bir platforma gönderir. |
 | `--dry-run` | Paketler ama yüklemez; komutun çalıştığını görmek için. |
 

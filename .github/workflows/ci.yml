@@ -43,7 +43,7 @@ jobs:
         run: npx tsc --noEmit
 
       - name: Lint
-        run: npx eslint .
+        run: npx eslint . --max-warnings 0
 
       - name: Test
         env:
@@ -54,7 +54,7 @@ jobs:
         run: npm run build
 
   mobile:
-    name: Mobile (typecheck, lint, test)
+    name: Mobile (typecheck, lint, test, Android and iOS bundles)
     runs-on: ubuntu-latest
     timeout-minutes: 15
     defaults:
@@ -78,10 +78,13 @@ jobs:
         run: npx tsc --noEmit
 
       - name: Lint
-        run: npx eslint .
+        run: npx eslint . --max-warnings 0
 
       - name: Test
         run: npm test
+
+      - name: Verify Android and iOS bundles
+        run: npx expo export --platform android --platform ios --max-workers 2 --output-dir dist-test
 
   migrations:
     name: PostgreSQL 16 Migrations

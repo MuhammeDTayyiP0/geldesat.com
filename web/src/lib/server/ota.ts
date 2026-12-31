@@ -1,3 +1,4 @@
+import type { Sql } from "@/lib/db";
 import { createHash, createPrivateKey, createSign, timingSafeEqual, type KeyObject } from "node:crypto";
 import { flagBucket } from "../flags";
 import { isRateLimited, rateLimit, viewerKey } from "./helpers";
@@ -76,15 +77,13 @@ export function publishAuth(request: Request): "ok" | "off" | "denied" | "rate_l
 
 export function publishDenied(state: "off" | "denied" | "rate_limited"): Response {
   if (state === "rate_limited") {
-    return Response.json(
-      { success: false, error: "Çok fazla deneme yapıldı. Birkaç dakika sonra tekrar deneyin." },
-      { status: 429 },
-    );
+    return Response.json({ success: false, error: "Çok fazla deneme yapıldı. Birkaç dakika sonra tekrar deneyin." }, { status: 429 });
   }
   return Response.json(
     {
       success: false,
-      error: state === "off" ? "OTA yayınlama kapalı: sunucuda OTA_PUBLISH_TOKEN (en az 24 karakter) tanımlı değil." : "Geçersiz yayın anahtarı.",
+      error:
+        state === "off" ? "OTA yayınlama kapalı: sunucuda OTA_PUBLISH_TOKEN (en az 24 karakter) tanımlı değil." : "Geçersiz yayın anahtarı.",
     },
     { status: state === "off" ? 503 : 401 },
   );
@@ -113,7 +112,7 @@ const iso = (v: string | Date) => (v instanceof Date ? v : new Date(v)).toISOStr
  * The update this device should run: the newest one in its channel whose
  * rollout includes the device. Devices without an id only get 100% updates.
  */
-export function pickUpdate(rows: OtaUpdateRow[], clientId: string | null): OtaUpdateRow | null {
+export function pickUpdate<T extends Pick<OtaUpdateRow, "group_id" | "rollout">>(rows: T[], clientId: string | null): T | null {
   for (const row of rows) {
     if (row.rollout >= 100) return row;
     if (row.rollout > 0 && clientId && flagBucket(`ota:${row.group_id}`, clientId) < row.rollout) return row;
@@ -211,4 +210,41 @@ export function multipartResponse(
       "content-type": `multipart/mixed; boundary=${boundary}`,
     },
   });
+}
+
+/** Stop at the first eligible update. Never downgrade a paused client implicitly. */
+export async function candidateUpdates(
+  sql: Sql,
+  runtime: string,
+  platform: OtaPlatform,
+  channel: string,
+  clientId: string | null,
+  currentId: string | null,
+) {
+  type Candidate = Pick<OtaUpdateRow, "id" | "group_id" | "rollout"> & { stamp: string };
+  const params = [runtime, platform, channel];
+  const [current] = currentId
+    ? await sql.query<{ stamp: string }>(
+        "select created_at::text as stamp from ota_updates where runtime_version=$1 and platform=$2 and channel=$3 and id::text=$4",
+        [...params, currentId],
+      )
+    : [];
+  let cursor: Candidate | undefined;
+  for (;;) {
+    const rows: Candidate[] = await sql.query<Candidate>(
+      `select id,group_id,rollout,created_at::text as stamp from ota_updates
+       where runtime_version=$1 and platform=$2 and channel=$3 and rollout>0
+         and ($4::timestamptz is null or created_at >= $4)
+         and ($5::timestamptz is null or (created_at,id)<($5::timestamptz,$6::uuid))
+       order by created_at desc,id desc limit 50`,
+      [...params, current?.stamp ?? null, cursor?.stamp ?? null, cursor?.id ?? null],
+    );
+    const candidate = pickUpdate(rows, clientId);
+    if (candidate) {
+      const [row] = await sql.query<OtaUpdateRow>("select * from ota_updates where id=$1 and rollout=$2", [candidate.id, candidate.rollout]);
+      return row ?? null;
+    }
+    if (rows.length < 50) return null;
+    cursor = rows.at(-1);
+  }
 }

@@ -19,12 +19,11 @@ import {
   notify,
   notifyMany,
   normalizeTrPhone,
-  listingSelect,
   PHONE_UNAVAILABLE,
   revealListingPhone,
   viewerKey,
 } from "./helpers";
-import { notifyMatchingSavedSearches } from "./saved-searches";
+import { notifyMatchingSavedSearches, notifySavedPriceDrop } from "./saved-searches";
 import { getRequest } from "@tanstack/react-start/server";
 import {
   maxActiveListingsFor,
@@ -33,10 +32,12 @@ import {
   type BusinessType,
 } from "@/lib/account-type";
 import { resolveUserPrefs } from "@/lib/user-prefs";
-import { assertOwnerStatus, assertRenewable, isExpired } from "@/lib/listing-status";
+import { assertOwnerStatus, isExpired } from "@/lib/listing-status";
 import { audit } from "./admin/common";
 import { getSellerResponseStats } from "./chat";
-import { assertNotClosing, ListingInput, saveListingRecord } from "./listing-write";
+import { clearCatalogCache } from "./catalog";
+import { accountPage, decodePage, trimPage, type PageOptions } from "./account-pages";
+import { assertCapacity, lockListingOwner, renewOwnerListing, assertNotClosing, ListingInput, saveListingRecord } from "./listing-write";
 
 /** True only for a signed-in ADMIN; never throws, so routes can gate on it (e.g. 404 for everyone else). */
 export const isAdminSession = createServerFn({ method: "GET" }).handler(async () => {
@@ -200,10 +201,16 @@ export const setListingStatus = createServerFn({ method: "POST" })
     const isAdmin = isActiveAdmin(me);
 
     const txRes = await sql.transaction(async (tx) => {
+      if (data.status === "ACTIVE" || data.status === "PENDING") {
+        const [owner] = await tx.query<{user_id:string}>("select user_id from listings where id=$1", [data.id]);
+        if (!owner || (!isAdmin && context.userId !== owner.user_id)) throw new Error("İlan bulunamadı");
+        await lockListingOwner(tx, owner.user_id);
+      }
       const row = await tx.query<{
         user_id: string;
         status: string;
         approved_at: string | null;
+        previously_live: boolean;
         expires_at: unknown;
         title: string;
         listing_no: number;
@@ -217,7 +224,7 @@ export const setListingStatus = createServerFn({ method: "POST" })
         attrs: unknown;
         store_id: string | null;
       }>(
-        `select user_id, status, approved_at, expires_at, title, listing_no, slug,
+        `select user_id, status, approved_at, previously_live, expires_at, title, listing_no, slug,
                 category_id, city, district, neighborhood, price, images, attrs, store_id
          from listings where id=$1 for update`,
         [data.id],
@@ -226,17 +233,13 @@ export const setListingStatus = createServerFn({ method: "POST" })
       if (!cur) throw new Error("İlan bulunamadı");
       const isOwner = cur.user_id === context.userId;
       if (!isOwner && !isAdmin) throw new Error("Yetkisiz işlem");
+      const expired = isExpired(cur.expires_at as string | null);
       if (!isAdmin) {
-        if (data.status === "ACTIVE") await assertNotClosing(tx, context.userId);
-        assertOwnerStatus(data.status, { status: cur.status, approved: Boolean(cur.approved_at), expired: isExpired(cur.expires_at as string | null) });
-      } else if (data.status === "ACTIVE" && !isOwner) {
-        const sellerProf = await tx.query<{ banned_at: unknown; deletion_requested_at: unknown }>(
-          "select banned_at, deletion_requested_at from profiles where user_id=$1",
-          [cur.user_id],
-        );
-        if (sellerProf[0]?.banned_at || sellerProf[0]?.deletion_requested_at) {
-          throw new Error("Askıda veya silinme sürecindeki üyenin ilanı yayına alınamaz.");
-        }
+        assertOwnerStatus(data.status, { status: cur.status, approved: Boolean(cur.approved_at), expired });
+      }
+      const wasCounted = !expired && (cur.status === "ACTIVE" || cur.status === "PENDING");
+      if (!wasCounted && (data.status === "ACTIVE" || (data.status === "PENDING" && !expired))) {
+        await assertCapacity(tx,cur.user_id,1);
       }
 
       const rejectReason = data.status === "REJECTED" ? (data.reason?.trim() || "İlanınız yönetim ve yayın politikalarımıza uygun bulunmadı.") : null;
@@ -253,6 +256,7 @@ export const setListingStatus = createServerFn({ method: "POST" })
       return { cur, isOwner, rejectReason };
     });
 
+    clearCatalogCache();
     const { cur, isOwner, rejectReason } = txRes;
     if (isAdmin && !isOwner) {
       await audit(sql, context.userId, "listing.status", "listing", data.id, `#${cur.listing_no} "${cur.title}" site üzerinden ${data.status} yapıldı`, { from: cur.status, to: data.status, reason: data.reason });
@@ -269,7 +273,7 @@ export const setListingStatus = createServerFn({ method: "POST" })
         `/ilan/${cur.slug}`,
       );
     }
-    if (cur.status !== "ACTIVE" && data.status === "ACTIVE") {
+    if (!cur.previously_live && !cur.approved_at && cur.status !== "ACTIVE" && data.status === "ACTIVE") {
       const tree = await getCategoryTree();
       const cat = tree.byId.get(cur.category_id);
       const sellerRows = await sql.query<{ display_name: string }>("select display_name from profiles where user_id=$1", [cur.user_id]);
@@ -313,6 +317,7 @@ export const deleteListing = createServerFn({ method: "POST" })
       await audit(sql, context.userId, "listing.delete", "listing", data.id, `#${row[0].listing_no} "${row[0].title}" site üzerinden silindi`);
     }
     await sql.query("delete from listings where id=$1", [data.id]);
+    clearCatalogCache();
     await deleteUnusedListingImages(sql, row[0].user_id, asJson<string[]>(row[0].images, []));
     return { ok: true };
   });
@@ -322,21 +327,18 @@ export const renewListing = createServerFn({ method: "POST" })
   .validator(z.object({ id: z.string() }))
   .handler(async ({ context, data }) => {
     const sql = await getSql();
-    const row = await sql.query<{ user_id: string; status: string }>("select user_id, status from listings where id=$1", [data.id]);
-    if (!row[0] || row[0].user_id !== context.userId) throw new Error("İlan bulunamadı");
-    assertRenewable(row[0].status);
-    await assertNotClosing(sql, context.userId);
-    await sql.query("update listings set expires_at = now() + interval '30 days', updated_at=now() where id=$1", [data.id]);
+    await renewOwnerListing(sql, context.userId, data.id);
     return { ok: true };
   });
 
-export async function queryOwnerListings(sql: Pick<Sql, "query">, userId: string, distinctPhoneReveals = false) {
-  return sql.query<Record<string, unknown>>(
+export async function queryOwnerListings(sql: Pick<Sql, "query">, userId: string, distinctPhoneReveals = true, options?:PageOptions & {status?:string}) {
+  const cursor = decodePage(options);
+  const rows = await sql.query<Record<string, unknown>>(
     `with mine as (
        select l.* from listings l
-       where l.user_id = $1
-       order by l.created_at desc
-       limit 500
+       where l.user_id = $1 and ($2::text is null or l.status=$2)
+         and ($3::timestamptz is null or (l.created_at,l.id)<($3::timestamptz,$4::text))
+       order by l.created_at desc, l.id desc limit $5
      ),
      fav_agg as (
        select f.listing_id, count(*)::int as n
@@ -364,12 +366,12 @@ export async function queryOwnerListings(sql: Pick<Sql, "query">, userId: string
      ),
      prev_price as (
        select distinct on (ph.listing_id) ph.listing_id, ph.price
-       from price_history ph
+       from current_price_history ph
        join mine m on m.id = ph.listing_id
        where ph.price > m.price
        order by ph.listing_id, ph.recorded_at desc
      )
-     select l.id, l.slug, l.listing_no, l.user_id, l.store_id, l.category_id, l.title,
+     select l.created_at::text as page_at, l.id, l.slug, l.listing_no, l.user_id, l.store_id, l.category_id, l.title,
             left(l.description, 160) as description, l.price, l.currency, l.status,
             l.city, l.district, l.neighborhood, l.lat, l.lng,
             case when jsonb_array_length(l.images) > 0 then jsonb_build_array(l.images->0) else '[]'::jsonb end as images,
@@ -391,18 +393,21 @@ export async function queryOwnerListings(sql: Pick<Sql, "query">, userId: string
      left join rev_agg ra on ra.listing_id = l.id
      left join boost_agg ba on ba.listing_id = l.id
      left join prev_price pp on pp.listing_id = l.id
-     order by l.created_at desc`,
-    [userId],
+     order by l.created_at desc, l.id desc`,
+    [userId,options?.status ?? null,cursor?.at ?? null,cursor?.id ?? null,options?.paged ? 101 : null],
   );
+  return trimPage(rows,options);
 }
 
 export const myListings = createServerFn({ method: "GET" })
   .middleware([authMiddleware])
-  .handler(async ({ context }) => {
+  .validator(accountPage.extend({status:z.enum(["ACTIVE","PENDING","REJECTED","SOLD","INACTIVE"]).optional()}).optional())
+  .handler(async ({ context, data }) => {
     const sql = await getSql();
-    const rows = await queryOwnerListings(sql, context.userId, false);
+    const rows = await queryOwnerListings(sql, context.userId, true, data);
     return rows.map((row) => ({
       ...mapListing(row),
+      nextPage: row.nextPage ? String(row.nextPage) : null,
       rejection_reason: row.rejection_reason ? String(row.rejection_reason) : null,
       approved: Boolean(row.approved),
       fav_count: num(row.fav_count),
@@ -871,6 +876,8 @@ export async function bulkImportListingsRecord(
   const isAdmin = isActiveAdmin(me);
 
   const inserted = await sql.transaction(async (tx) => {
+    await lockListingOwner(tx, userId);
+    await assertCapacity(tx, userId, validRows.length);
     let firstClaimed = false;
     if (!isAdmin && mode === "first_free") {
       firstClaimed = Boolean(
@@ -975,6 +982,7 @@ export async function bulkImportListingsRecord(
     return created;
   });
 
+  clearCatalogCache();
   const sellerName = me.display_name || "Satıcı";
   const activeItems = inserted.filter((item) => item.status === "ACTIVE");
   if (activeItems.length) {
@@ -1060,10 +1068,12 @@ export const quickUpdatePrice = createServerFn({ method: "POST" })
       };
     });
 
+    clearCatalogCache();
     if (res.status === "ACTIVE" && newPrice < res.prevPrice) {
+      void notifySavedPriceDrop(sql, data.id).catch(err => console.warn("[saved-searches] price",err));
       void sql
         .query<{ user_id: string }>(
-          "select user_id from favorites where listing_id=$1 and user_id<>$2 limit 500",
+          "select user_id from favorites where listing_id=$1 and user_id<>$2",
           [data.id, res.ownerId],
         )
         .then((favs) =>

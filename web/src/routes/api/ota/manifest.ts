@@ -7,25 +7,10 @@ import {
   RUNTIME_PATTERN,
   buildManifest,
   multipartResponse,
-  pickUpdate,
+  candidateUpdates,
   publicOrigin,
   rollbackDirective,
-  type OtaPlatform,
-  type OtaUpdateRow,
 } from "@/lib/server/ota";
-
-async function candidateUpdates(runtimeVersion: string, platform: OtaPlatform, channel: string): Promise<OtaUpdateRow[]> {
-  const sql = await getSql();
-  return sql.query<OtaUpdateRow>(
-    `select id, group_id, runtime_version, platform, channel, kind, launch_asset, assets, expo_client,
-            message, rollout, critical, created_at
-       from ota_updates
-      where runtime_version = $1 and platform = $2 and channel = $3
-      order by created_at desc
-      limit 30`,
-    [runtimeVersion, platform, channel],
-  );
-}
 
 /**
  * Expo Updates manifest endpoint (app.json → updates.url). expo-updates calls
@@ -62,17 +47,11 @@ export const Route = createFileRoute("/api/ota/manifest")({
         if (!CHANNEL_PATTERN.test(channel)) return Response.json({ error: "Geçersiz expo-channel-name" }, { status: 400, headers: { "Cache-Control": "no-store" } });
 
         try {
-          const rows = await candidateUpdates(runtimeVersion, platform as OtaPlatform, channel);
-          const picked = pickUpdate(rows, clientId);
+          const picked = await candidateUpdates(await getSql(), runtimeVersion, platform, channel, clientId, currentId);
           // Protocol 0 clients cannot receive directives: "nothing new" is a 404 for them.
           const nothing = () => (protocolVersion === 1 ? multipartResponse([{ name: "directive", body: { type: "noUpdateAvailable" } }], 1) : new Response(null, { status: 404, headers: { "Cache-Control": "no-store" } }));
 
           if (!picked) return nothing();
-
-          // Already running something newer than what this device may get (it
-          // took part in a rollout that was later paused): keep what it has.
-          const running = currentId ? rows.find((r) => r.id === currentId) : undefined;
-          if (running && new Date(running.created_at) > new Date(picked.created_at)) return nothing();
 
           if (picked.kind === "rollback") {
             if (protocolVersion !== 1) return new Response(null, { status: 404, headers: { "Cache-Control": "no-store" } });

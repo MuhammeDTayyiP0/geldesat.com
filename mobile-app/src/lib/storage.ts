@@ -109,6 +109,7 @@ export function useViewLayout(): [ViewLayout, (next: ViewLayout | ((prev: ViewLa
 // ─── Listing draft (post wizard) ────────────────────────────────────────────
 
 const DRAFT_KEY = 'geldesat.listingDraft.v2';
+export const draftKey = (owner: string) => DRAFT_KEY + '.' + encodeURIComponent(owner);
 
 /** A saved draft and when it was saved; only the account that wrote it gets it back. */
 export type StoredDraft<T> = { owner: string; savedAt: number; draft: T };
@@ -116,7 +117,7 @@ export type StoredDraft<T> = { owner: string; savedAt: number; draft: T };
 export async function saveDraft<T>(draft: T, owner: string) {
   try {
     const stored: StoredDraft<T> = { owner, savedAt: Date.now(), draft };
-    await AsyncStorage.setItem(DRAFT_KEY, JSON.stringify(stored));
+    await AsyncStorage.setItem(draftKey(owner), JSON.stringify(stored));
   } catch {
     // ignore
   }
@@ -124,7 +125,7 @@ export async function saveDraft<T>(draft: T, owner: string) {
 
 export async function loadDraft<T>(owner: string): Promise<StoredDraft<T> | null> {
   try {
-    const raw = await AsyncStorage.getItem(DRAFT_KEY);
+    const raw = (await AsyncStorage.getItem(draftKey(owner))) ?? (await AsyncStorage.getItem(DRAFT_KEY));
     const stored = raw ? (JSON.parse(raw) as StoredDraft<T>) : null;
     return stored?.owner === owner ? stored : null;
   } catch {
@@ -132,10 +133,12 @@ export async function loadDraft<T>(owner: string): Promise<StoredDraft<T> | null
   }
 }
 
-export async function clearDraft() {
+export async function clearDraft(owner:string) {
   try {
     // v1 drafts had no owner: dropped with the current one.
-    await AsyncStorage.multiRemove([DRAFT_KEY, 'geldesat.listingDraft.v1']);
+    await AsyncStorage.multiRemove([draftKey(owner), 'geldesat.listingDraft.v1']);
+    const legacy = await AsyncStorage.getItem(DRAFT_KEY);
+    if (legacy && JSON.parse(legacy)?.owner === owner) await AsyncStorage.removeItem(DRAFT_KEY);
   } catch {
     // ignore
   }

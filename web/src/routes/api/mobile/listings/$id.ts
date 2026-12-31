@@ -76,7 +76,7 @@ export const Route = createFileRoute("/api/mobile/listings/$id")({
               ? sql.query<{ listing_id: string }>("select listing_id from favorites where user_id=$1 and listing_id=$2", [userId, listing.id])
               : Promise.resolve([]),
             sql.query<{ price: number | string; recorded_at: string }>(
-              "select price,recorded_at from price_history where listing_id=$1 order by recorded_at asc limit 50",
+              "select price,recorded_at from current_price_history where listing_id=$1 order by recorded_at asc limit 50",
               [listing.id],
             ),
             fetchSimilar(listing.price > 0),

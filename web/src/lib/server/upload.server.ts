@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { getSql, type Sql } from "@/lib/db";
 import { rateLimit } from "./helpers";
 import { evictImageVariants } from "./image-serve.server";
-import { deleteR2Objects, isR2Configured, putR2Object } from "./r2.server";
+import { isR2Configured, uploadMedia } from "./r2.server";
 
 /** Photos uploaded but not yet attached to any listing, per user, per day. */
 const PENDING_IMAGE_CAP = 60;
@@ -25,7 +25,6 @@ async function sweepOrphanImages(sql: Sql): Promise<void> {
   );
   if (removed.length) {
     evictImageVariants(removed.flatMap((r) => [r.id, r.storage_key]));
-    void deleteR2Objects(removed.map((r) => r.r2_key));
   }
 }
 
@@ -95,17 +94,12 @@ export async function saveListingImage(bytes: Uint8Array, userId: string): Promi
   const useR2 = isR2Configured();
   const r2Key = useR2 ? `listings/${filename}` : null;
   if (r2Key) {
-    await putR2Object(r2Key, master, "image/webp");
+    await uploadMedia(sql, r2Key, master, "image/webp");
   }
-  try {
-    await sql.query(
-      "insert into mobile_listing_images (id,user_id,storage_key,mime_type,data,r2_key,byte_size) values ($1,$2,$3,'image/webp',$4,$5,$6)",
-      [randomUUID(), userId, filename, r2Key ? null : master, r2Key, master.byteLength],
-    );
-  } catch (err) {
-    if (r2Key) void deleteR2Objects([r2Key]);
-    throw err;
-  }
+  await sql.query(
+    "insert into mobile_listing_images (id,user_id,storage_key,mime_type,data,r2_key,byte_size) values ($1,$2,$3,'image/webp',$4,$5,$6)",
+    [randomUUID(), userId, filename, r2Key ? null : master, r2Key, master.byteLength],
+  );
   return `/uploads/${filename}`;
 }
 
@@ -139,6 +133,5 @@ export async function deleteUnusedListingImages(sql: Sql, userId: string, urls: 
   );
   if (removed.length) {
     evictImageVariants(removed.flatMap((r) => [r.id, r.storage_key]));
-    void deleteR2Objects(removed.map((r) => r.r2_key));
   }
 }

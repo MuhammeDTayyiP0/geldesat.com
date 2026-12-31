@@ -6,7 +6,7 @@ export type DbSource = "postgres" | "pglite";
 // An empty/whitespace DATABASE_URL (an easy misconfig in deploy UIs) must mean
 // "unset" — otherwise production would silently run on the PGLite fallback.
 const rawDatabaseUrl =
-  typeof process !== "undefined" ? process.env.DATABASE_URL : undefined;
+  import.meta.env?.SSR !== false && typeof process !== "undefined" ? process.env.DATABASE_URL : undefined;
 const databaseUrl =
   rawDatabaseUrl && rawDatabaseUrl.trim() ? rawDatabaseUrl : undefined;
 
@@ -122,6 +122,10 @@ function createPostgresSql(): Promise<Sql> {
       p.on("error", (err) => console.error("[db] idle client error", err));
       return p;
     })());
+    if (process.env.CHAT_CLUSTER === "1" && databaseUrl) {
+      const { startChatRelay } = await import("./server/chat-cluster.server");
+      startChatRelay(pool, databaseUrl);
+    }
     return toSql(
       async <T>(text: string, params: unknown[]) => {
         const res = await pool.query(text, params);
@@ -236,7 +240,7 @@ export function useTestDatabase(pg: import("@electric-sql/pglite").PGlite): void
 }
 
 async function createSql(): Promise<Sql> {
-  if (typeof window !== "undefined") {
+  if (import.meta.env?.SSR === false || typeof window !== "undefined") {
     throw new Error(
       "@/lib/db is server-only — call getSql() from a createServerFn handler " +
         "or a server route loader, never from client code.",
@@ -324,7 +328,7 @@ export function ensureDbReady(): Promise<void> {
 const globalBoot = globalThis as typeof globalThis & {
   __pgBootstrapPromise__?: Promise<void>;
 };
-if (typeof window === "undefined" && dbSource === "pglite") {
+if (import.meta.env?.SSR !== false && typeof window === "undefined" && dbSource === "pglite") {
   globalBoot.__pgBootstrapPromise__ ??= ensureDbReady().catch((err) => {
     globalBoot.__pgBootstrapPromise__ = undefined;
     console.error("[db] PGLite bootstrap failed:", err);

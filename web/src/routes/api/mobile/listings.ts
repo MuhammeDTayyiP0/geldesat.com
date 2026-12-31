@@ -18,10 +18,10 @@ export const Route = createFileRoute("/api/mobile/listings")({
           const url = new URL(request.url);
           const whole = (name: string, fallback: number) => {
             const value = Number(url.searchParams.get(name) ?? fallback);
-            return Number.isInteger(value) && value >= 0 ? value : fallback;
+            return Number.isSafeInteger(value) && value >= 0 ? value : fallback;
           };
           const limit = Math.min(Math.max(whole("limit", 20), 1), 50);
-          const offset = Math.min(whole("offset", 0), 100_000);
+          const offset = whole("offset", 0);
           const category = url.searchParams.get("category") || undefined;
           const q = url.searchParams.get("q")?.trim() || undefined;
           const urgent = url.searchParams.get("urgent") === "true";
@@ -54,8 +54,8 @@ export const Route = createFileRoute("/api/mobile/listings")({
             }
           }
           const requestedSort = url.searchParams.get("sort");
-          const sort = ["date_desc", "date_asc", "price_asc", "price_desc", "views_desc", "distance"].includes(requestedSort ?? "")
-            ? requestedSort as "date_desc" | "date_asc" | "price_asc" | "price_desc" | "views_desc" | "distance"
+          const sort = ["date_desc", "date_asc", "price_asc", "price_desc", "views_desc", "newest", "distance"].includes(requestedSort ?? "")
+            ? requestedSort as "date_desc" | "date_asc" | "price_asc" | "price_desc" | "views_desc" | "newest" | "distance"
             : "date_desc";
           const nearLat = numberParam(url.searchParams.get("nearLat"));
           const nearLng = numberParam(url.searchParams.get("nearLng"));
@@ -107,6 +107,8 @@ export const Route = createFileRoute("/api/mobile/listings")({
             {
               success: true,
               total: result.total,
+              countExact: result.countExact,
+              hasMore: result.hasMore,
               limit,
               offset: (result.page - 1) * limit,
               listings: result.listings,
@@ -116,7 +118,7 @@ export const Route = createFileRoute("/api/mobile/listings")({
             {
               headers: {
                 "Access-Control-Allow-Origin": "*",
-                "Cache-Control": "public, max-age=15",
+                "Cache-Control": "public, max-age=0, must-revalidate",
               },
             },
           );

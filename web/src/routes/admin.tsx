@@ -4,7 +4,6 @@ import { isAdminSession } from "@/lib/server/account";
 import { AdminShell } from "@/components/admin/AdminShell";
 import { resetAdminSessionCache, shouldUseAdminSessionCache, markAdminSessionConfirmed } from "@/lib/admin-session-cache";
 
-export { resetAdminSessionCache };
 
 export const Route = createFileRoute("/admin")({
   // Non-admins (including signed-out visitors) get a plain 404 so the console's existence isn't revealed.

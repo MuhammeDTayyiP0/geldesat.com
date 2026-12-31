@@ -1,8 +1,8 @@
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import { FlatList, Pressable, RefreshControl, StyleSheet, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
-import { useMutation, useQuery } from '@tanstack/react-query';
+import { useMutation, useInfiniteQuery } from '@tanstack/react-query';
 import { Bell, CheckCheck, Clock, Heart, LayoutGrid, MessageCircle, Settings, Store, Wallet, type LucideIcon } from 'lucide-react-native';
 import { account } from '@/api/endpoints';
 import { keys, queryClient } from '@/api/queries';
@@ -28,28 +28,25 @@ export default function NotificationsScreen() {
   const insets = useSafeAreaInsets();
   const router = useRouter();
   const session = useSession();
-  const query = useQuery({ queryKey: keys.notifications, queryFn: account.notifications, enabled: session.status === 'signedIn' });
+  const query = useInfiniteQuery({
+    queryKey:keys.notifications, enabled:session.status==='signedIn',
+    initialPageParam: undefined as string | undefined,
+    queryFn:({pageParam})=>account.notifications(pageParam),
+    getNextPageParam:last=>last.notifications.length===50 ? last.notifications.at(-1)?.id : undefined,
+  });
+  const notifications = query.data?.pages.flatMap(page=>page.notifications) ?? [];
+  const unread = query.data?.pages[0]?.unread ?? 0;
   const markAll = useMutation({
-    mutationFn: account.markNotificationsRead,
-    onSuccess: () => {
-      queryClient.setQueryData<{ notifications: AppNotification[]; unread: number }>(keys.notifications, (d) =>
-        d ? { unread: 0, notifications: d.notifications.map((n) => ({ ...n, read: true })) } : d,
-      );
-      void queryClient.invalidateQueries({ queryKey: keys.counts });
+    mutationFn:account.markNotificationsRead,
+    onSuccess:()=>{
+      void queryClient.invalidateQueries({queryKey:keys.notifications});
+      void queryClient.invalidateQueries({queryKey:keys.counts});
     },
   });
 
-  // Opening the list counts as reading it (like the website), after a short look.
-  const unread = query.data?.unread ?? 0;
-  useEffect(() => {
-    if (!unread) return;
-    const t = setTimeout(() => markAll.mutate(), 1500);
-    return () => clearTimeout(t);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [unread]);
-
   // navigate, not push: a chat already open is brought back instead of being stacked twice.
   const open = (n: AppNotification) => {
+    if (!n.read) markAll.mutate(n.id);
     const route = appRouteForWebPath(n.link);
     if (route) router.navigate(route);
     // A page the app has no screen for opens on the website.
@@ -65,7 +62,7 @@ export default function NotificationsScreen() {
         right={
           session.status === 'signedIn' ? (
             <>
-              {unread ? <IconButton icon={CheckCheck} label="Tümünü okundu işaretle" onPress={() => markAll.mutate()} /> : null}
+              {unread ? <IconButton icon={CheckCheck} label="Tümünü okundu işaretle" onPress={() => markAll.mutate(undefined)} /> : null}
               <IconButton icon={Settings} label="Bildirim tercihleri" onPress={() => router.push('/ayarlar/bildirimler')} />
             </>
           ) : undefined
@@ -79,7 +76,8 @@ export default function NotificationsScreen() {
         <ErrorState error={query.error} onRetry={() => query.refetch()} />
       ) : (
         <FlatList
-          data={query.data?.notifications ?? []}
+          data={notifications}
+          onEndReached={()=>{if(query.hasNextPage && !query.isFetching) void query.fetchNextPage();}}
           keyExtractor={(n) => n.id}
           refreshControl={
             <RefreshControl
@@ -92,7 +90,7 @@ export default function NotificationsScreen() {
             />
           }
           ItemSeparatorComponent={ListSeparator}
-          contentContainerStyle={query.data?.notifications.length ? { paddingBottom: insets.bottom + space.xxl } : styles.flexGrow}
+          contentContainerStyle={notifications.length ? { paddingBottom: insets.bottom + space.xxl } : styles.flexGrow}
           ListEmptyComponent={
             <EmptyState icon={Bell} title="Bildirim yok" message="Mesaj, favori ve ilan durumu bildirimleriniz burada görünür." />
           }

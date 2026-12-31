@@ -3,6 +3,7 @@ import { auth } from "@/lib/auth/server";
 import { getSql } from "@/lib/db";
 import { assertMobileJsonWrite, getMobileUserId } from "@/lib/server/mobile-auth";
 import { errorStatus, publicErrorMessage } from "@/lib/server/errors";
+import { notificationPage } from "@/lib/server/social";
 import { rateLimit } from "@/lib/server/helpers";
 import { readLimited } from "@/lib/server/request-body";
 
@@ -15,7 +16,7 @@ export const Route = createFileRoute("/api/mobile/notifications")({
           if (!userId) return Response.json({ success: false, error: "Giriş yapmanız gerekiyor." }, { status: 401 });
           const sql = await getSql();
           const [rows, count] = await Promise.all([
-            sql.query<Record<string, unknown>>("select id,type,title,body,link,read_at,created_at from notifications where user_id=$1 order by created_at desc limit 50", [userId]),
+            notificationPage(sql, userId, new URL(request.url).searchParams.get("before") || undefined),
             sql.query<{ n: number }>("select count(*)::int as n from notifications where user_id=$1 and read_at is null", [userId]),
           ]);
           const notifications = rows.map((n) => ({ id: String(n.id), type: String(n.type), title: String(n.title), body: String(n.body ?? ""), link: String(n.link ?? "/"), read: Boolean(n.read_at), created_at: new Date(String(n.created_at)).toISOString() }));
@@ -35,7 +36,7 @@ export const Route = createFileRoute("/api/mobile/notifications")({
           rateLimit(`mobile-notif:${userId}`, 60, 60_000);
           const sql = await getSql();
           const rawText = new TextDecoder().decode(await readLimited(request, 32 * 1024));
-          let body: { action?: unknown; token?: unknown; platform?: unknown } = {};
+          let body: { id?:unknown; action?: unknown; token?: unknown; platform?: unknown } = {};
           if (rawText.trim()) {
             try {
               const parsed = JSON.parse(rawText);
@@ -70,10 +71,16 @@ export const Route = createFileRoute("/api/mobile/notifications")({
             return Response.json({ success: true });
           }
           // An action this server does not know must not silently read everything.
-          if (body.action !== undefined && body.action !== "mark-read") {
+          // Legacy builds send {} automatically when opening the screen.
+          // Acknowledge it without changing unread notifications.
+          if (body.action === undefined) return Response.json({ success: true });
+          if (body.action !== "mark-read") {
             return Response.json({ success: false, error: "İşlem tanınmadı." }, { status: 400 });
           }
-          await sql.query("update notifications set read_at=now() where user_id=$1 and read_at is null", [userId]);
+          if (body.id !== undefined && (typeof body.id !== "string" || !body.id)) {
+            return Response.json({success:false,error:"Bildirim kimliği geçersiz."},{status:400});
+          }
+          await sql.query("update notifications set read_at=now() where user_id=$1 and read_at is null and ($2::text is null or id=$2)", [userId,body.id ?? null]);
           return Response.json({ success: true });
         } catch (error) {
           const message = publicErrorMessage(error, "Bildirimler güncellenemedi.");

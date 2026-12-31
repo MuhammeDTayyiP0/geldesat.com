@@ -4,10 +4,10 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
 import { useMutation, useQuery } from '@tanstack/react-query';
 import { Image } from 'expo-image';
-import { CircleCheck, Copy, Eye, EyeOff, Heart, ImageOff, LayoutGrid, MessageCircle, MoreVertical, Pencil, Phone, Plus, RefreshCw, Rocket, Trash2, TrendingDown } from 'lucide-react-native';
+import { CircleCheck, Copy, Eye, EyeOff, Heart, ImageOff, LayoutGrid, MessageCircle, MoreVertical, Pencil, Phone, Plus, RefreshCw, Trash2, TrendingDown } from 'lucide-react-native';
 import { errorMessage } from '@/api/client';
 import { myListings } from '@/api/endpoints';
-import { keys, queryClient } from '@/api/queries';
+import { invalidateOwnerListings, keys, queryClient } from '@/api/queries';
 import type { Listing, OwnerAction } from '@/api/types';
 import { useSession } from '@/auth/session';
 import { mediaUrl } from '@/lib/config';
@@ -53,8 +53,6 @@ function actionsFor(l: Listing): Set<OwnerAction> {
 export default function MyListingsScreen() {
   const { c } = useTheme();
   const insets = useSafeAreaInsets();
-  // Doping sales are closed while this is off: no entry points to an empty shop (K11).
-  const dopingOn = useFlag('doping_enabled');
   const istatistikler = useFlag('satici_istatistikleri');
   const copyListingOn = useFlag('benzer_ilan_ver');
   const router = useRouter();
@@ -88,7 +86,7 @@ export default function MyListingsScreen() {
   const action = useMutation({
     mutationFn: ({ listing, body }: { listing: Listing; body: Parameters<typeof myListings.action>[1] }) => myListings.action(listing.id, body),
     onSuccess: (_, { listing, body }) => {
-      void queryClient.invalidateQueries({ queryKey: keys.myListings });
+      invalidateOwnerListings();
       void queryClient.invalidateQueries({ queryKey: keys.me });
       // Open copies of the listing, the seller page and favorites show its state too.
       void queryClient.invalidateQueries({ queryKey: ['listing'] });
@@ -109,7 +107,7 @@ export default function MyListingsScreen() {
   const updatePrice = useMutation({
     mutationFn: ({ id, price }: { id: string; price: number }) => myListings.quickUpdatePrice(id, price),
     onSuccess: (_res, { id }) => {
-      void queryClient.invalidateQueries({ queryKey: keys.myListings });
+      invalidateOwnerListings();
       void queryClient.invalidateQueries({ queryKey: keys.listing(id) });
       setPriceTarget(null);
       toast.success('Fiyat güncellendi');
@@ -284,13 +282,7 @@ export default function MyListingsScreen() {
                 }}
               />
             ) : null}
-            {menu.status === 'ACTIVE' && !isExpired(menu) && dopingOn ? (
-              <ListRow
-                icon={Rocket}
-                label="Öne çıkar (doping)"
-                onPress={() => thenGo(() => router.push('/doping'))}
-              />
-            ) : null}
+
             {menuActions.has('delete') ? <ListRow icon={Trash2} label="Sil" danger onPress={() => void run(menu, { action: 'delete' })} /> : null}
           </RowGroup>
         ) : null}

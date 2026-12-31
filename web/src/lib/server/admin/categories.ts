@@ -187,18 +187,6 @@ export const adminCategoryDetail = createServerFn({ method: "POST" })
 
 export type AdminCategoryDetail = Awaited<ReturnType<typeof adminCategoryDetail>>;
 
-async function uniqueId(sql: QuerySql, base: string, taken: Set<string>): Promise<string> {
-  let id = base || "kategori";
-  let n = 2;
-  for (;;) {
-    if (!taken.has(id)) {
-      const exists = await sql.query<{ id: string }>("select id from categories where id = $1 or slug = $1", [id]);
-      if (!exists[0]) return id;
-    }
-    id = `${base}-${n++}`;
-  }
-}
-
 /** Adds one or many children (one name per line) at the end of `parentId`. */
 export const adminCreateCategories = createServerFn({ method: "POST" })
   .middleware([adminMiddleware])

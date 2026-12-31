@@ -8,10 +8,6 @@ import { buildCsp, createNonce } from "@/lib/csp";
 import { criticalAssetsLinkHeader } from "@/lib/critical-assets";
 import { routeTree } from "./routeTree.gen";
 
-function GlobalPending() {
-  return <BrandSpinner fullPage text="Yükleniyor…" />;
-}
-
 /**
  * Per-request CSP nonce for production SSR. The router puts it on its scripts
  * and in a `csp-nonce` meta tag the client reads back. Also sends the `Link`
@@ -35,7 +31,7 @@ export function getRouter() {
     routeTree,
     defaultErrorComponent: AppErrorComponent,
     defaultNotFoundComponent: () => <NotFound />,
-    defaultPendingComponent: GlobalPending,
+    defaultPendingComponent: () => <BrandSpinner fullPage text="Yükleniyor…" />,
     defaultPendingMs: 1000,
     defaultPendingMinMs: 0,
     // Start loading a page's code and data when the pointer rests on (or touches)

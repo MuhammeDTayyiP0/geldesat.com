@@ -216,9 +216,10 @@ async function confirmStoredSession(stored: { user: SessionUser; token: string }
  */
 export async function signOut(): Promise<void> {
   const token = getToken();
+  const current = getSession();
   const pushToken = await takePushToken();
   await clearSession();
-  await Promise.all([clearDraft(), clearSearches()]);
+  await Promise.all([current.status === 'signedIn' ? clearDraft(current.user.id) : undefined, clearSearches()]);
   if (!token) return;
   void (async () => {
     // The push token first: removing it needs the session the sign-out ends.

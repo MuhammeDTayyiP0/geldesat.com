@@ -19,6 +19,15 @@ if (process.env.MOBILE_TEST_WORKER === '1') {
     ],
     ['expo-constants', 'export default { expoConfig: { extra: {} } };'],
     ['expo-router', 'export {};'],
+    ['@react-native-async-storage/async-storage', `
+      const data = new Map();
+      export default {
+        getItem: async key => data.get(key) ?? null,
+        setItem: async (key,value) => { data.set(key,value); },
+        removeItem: async key => { data.delete(key); },
+        multiRemove: async keys => keys.forEach(key => data.delete(key)),
+      };
+    `],
   ]);
 
   const loaderSource = `

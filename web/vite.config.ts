@@ -102,9 +102,27 @@ export default defineConfig(({ command, isPreview }) => ({
   // needs it.
   ssr: { external: ["@electric-sql/pglite"] },
   environments: {
-    client: { build: { rollupOptions: { external: ["@electric-sql/pglite"] } } },
+    client: {
+      build: {
+        rollupOptions: { external: ["@electric-sql/pglite", "pg", /^node:/] },
+      },
+    },
   },
   plugins: [
+    {
+      name: "geldesat:client-boundary",
+      applyToEnvironment: (env) => env.name === "client",
+      generateBundle(_, bundle) {
+        for (const chunk of Object.values(bundle)) {
+          if (chunk.type !== "chunk") continue;
+          for (const dep of [...chunk.imports, ...chunk.dynamicImports]) {
+            if (dep.startsWith("node:") || dep === "pg" || dep === "@electric-sql/pglite") {
+              this.error("Server dependency in browser bundle " + chunk.fileName + " → " + dep);
+            }
+          }
+        }
+      },
+    },
     pgliteBootstrapPlugin(),
     seoDevPlugin(),
     tailwindcss(),

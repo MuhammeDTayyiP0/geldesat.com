@@ -5,6 +5,7 @@ import { liveSql } from "@/lib/listing-status";
 import { cleanAttrs, type AttrValues } from "@/lib/listing-attrs";
 import { asJson, listingSlug, num } from "@/lib/utils";
 import { getCategoryTree } from "../category-cache";
+import { assertCapacity } from "../listing-write";
 import { clearCatalogCache } from "../catalog";
 import { notifySellerFollowers } from "../follows";
 import { inheritedAttributes, notifyMany, type NotifyItem } from "../helpers";
@@ -205,7 +206,7 @@ export const adminListingDetail = createServerFn({ method: "POST" })
         [data.id],
       ),
       sql.query<{ price: unknown; recorded_at: unknown }>(
-        "select price, recorded_at from price_history where listing_id = $1 order by recorded_at desc limit 12",
+        "select price, recorded_at from current_price_history where listing_id = $1 order by recorded_at desc limit 12",
         [data.id],
       ),
       sql.query<Record<string, unknown>>(
@@ -309,6 +310,14 @@ export const adminListingsAction = createServerFn({ method: "POST" })
     const sql = await getSql();
     const reason = data.reason?.trim() || "";
     const { found, actedRows } = await sql.transaction(async (tx) => {
+      const checkCapacity = GOES_LIVE.has(data.action) || data.action === "extend";
+      if (checkCapacity) {
+        // Same profile-before-listing lock order as the owner write path.
+        await tx.query(
+          "select user_id from profiles where user_id in (select user_id from listings where id=any($1::text[])) order by user_id for update",
+          [data.ids],
+        );
+      }
       const found = await tx.query<{
         id: string;
         user_id: string;
@@ -317,6 +326,9 @@ export const adminListingsAction = createServerFn({ method: "POST" })
         listing_no: number;
         images: unknown;
         status: string;
+        approved_at: unknown;
+        previously_live: boolean;
+        expired: boolean;
         category_id: string;
         city: string | null;
         district: string | null;
@@ -328,7 +340,7 @@ export const adminListingsAction = createServerFn({ method: "POST" })
         owner_banned: boolean;
         owner_closing: boolean;
       }>(
-        `select l.id, l.user_id, l.slug, l.title, l.listing_no, l.images, l.status,
+        `select l.id, l.user_id, l.slug, l.title, l.listing_no, l.images, l.status, l.approved_at, l.previously_live, (l.expires_at <= now()) as expired,
                 l.category_id, l.city, l.district, l.neighborhood, l.price, l.attrs, l.store_id,
                 p.display_name as seller_name,
                 (p.banned_at is not null) as owner_banned,
@@ -351,6 +363,15 @@ export const adminListingsAction = createServerFn({ method: "POST" })
         throw new Error("Seçili ilanlar bu işleme uygun değil. Başka bir yönetici işlemiş olabilir.");
       }
 
+      if (checkCapacity) {
+        const extras = new Map<string,number>();
+        for (const row of rows) {
+          if (data.action === "extend" && row.status !== "ACTIVE") continue;
+          if (!row.expired && (row.status === "ACTIVE" || row.status === "PENDING")) continue;
+          extras.set(row.user_id,(extras.get(row.user_id) ?? 0)+1);
+        }
+        for (const [owner,extra] of extras) await assertCapacity(tx,owner,extra);
+      }
       const ids = rows.map((r) => r.id);
       const statuses = allowed ?? [];
       let updatedIds: string[];
@@ -531,7 +552,7 @@ export const adminListingsAction = createServerFn({ method: "POST" })
 
     if (GOES_LIVE.has(data.action)) {
       const tree = await getCategoryTree();
-      const goingLive = actedRows.filter((r) => r.status !== "ACTIVE");
+      const goingLive = actedRows.filter((r) => r.status !== "ACTIVE" && !r.approved_at && !r.previously_live);
       if (goingLive.length) {
         // Run fan-out in bounded chunks of 3 so bulk-approving up to 200 listings never saturates the DB pool.
         void (async () => {
@@ -664,11 +685,12 @@ export const adminUpdateListing = createServerFn({ method: "POST" })
           JSON.stringify(nextAttrs),
         ],
       );
-      if (num(cur.price) !== data.price) {
+      if (num(cur.price) !== data.price || cur.currency !== nextCurrency) {
         await tx.query("insert into price_history (listing_id, price) values ($1,$2)", [data.id, data.price]);
       }
       return { cur, slug, nextCurrency, curImages, nextImages };
     });
+    clearCatalogCache();
     if (data.images !== undefined) {
       const removed = curImages.filter((img) => !nextImages.includes(img));
       if (removed.length) await deleteUnusedListingImages(sql, cur.user_id, removed);

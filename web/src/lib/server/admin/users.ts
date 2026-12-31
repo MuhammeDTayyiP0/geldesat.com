@@ -6,6 +6,7 @@ import { getSql } from "@/lib/db";
 import { newId, num } from "@/lib/utils";
 import { bootstrapAdminEmails, creditBalance, isBootstrapAdmin, normalizeTrPhone, notify, rateLimit } from "../helpers";
 import { purgeUserData } from "../account-purge";
+import { clearCatalogCache } from "../catalog";
 import { disconnectUserStreams } from "../chat-bus";
 import { adminMiddleware, audit, likeTerm, paged, paging, PageInput, strOrNull, ts, tsOrNull, Where } from "./common";
 import { mapAudit } from "./dashboard";
@@ -354,6 +355,7 @@ export const adminBanUser = createServerFn({ method: "POST" })
       return rows.length;
     });
     disconnectUserStreams(data.userId);
+    clearCatalogCache();
     await audit(sql, context.adminId, "user.ban", "user", data.userId, `${t.display_name} askıya alındı — ${data.reason}`, { hiddenListings: hidden });
     return { ok: true as const, hiddenListings: hidden };
   });
@@ -387,6 +389,7 @@ export const adminUnbanUser = createServerFn({ method: "POST" })
       );
       return rows.length;
     });
+    clearCatalogCache();
     await audit(sql, context.adminId, "user.unban", "user", data.userId, `${t.display_name} askıdan çıkarıldı`, { restoredListings: restored });
     return { ok: true as const, restoredListings: restored };
   });

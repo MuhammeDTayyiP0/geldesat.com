@@ -1,3 +1,4 @@
+import { sortedCats } from "./sort-categories";
 import { useMemo, useRef, useState } from "react";
 import { Link } from "@tanstack/react-router";
 import { ChevronRight, Search } from "lucide-react";
@@ -5,10 +6,6 @@ import { categoryVisual } from "@/components/admin/categories/icons";
 import { Input } from "@/components/ui/input";
 import { formatNumber } from "@/lib/utils";
 import type { CategoryRow } from "@/lib/server/helpers";
-
-export function sortedCats(list: CategoryRow[]) {
-  return [...list].sort((a, b) => a.sort_order - b.sort_order || a.name.localeCompare(b.name, "tr"));
-}
 
 const POPULAR_NAMES = new Set([
   "BMW",

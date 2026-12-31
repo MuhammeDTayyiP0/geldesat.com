@@ -4,8 +4,9 @@ import { notifyMany } from "./helpers";
 let lastSweep = 0;
 let running = false;
 
-export async function sweepExpiryReminders(force = false): Promise<number> {
-  if (running || (!force && Date.now() - lastSweep < 60_000)) return 0;
+export async function sweepExpiryReminders(force = false, stats = { processed: 0, skipped: 0, failed: 0 }): Promise<number | false> {
+  if (running) return false;
+  if (!force && Date.now() - lastSweep < 60_000) return 0;
   running = true;
   try {
     const sql = await getSql();
@@ -39,12 +40,14 @@ export async function sweepExpiryReminders(force = false): Promise<number> {
           link: `/ilan/${r.slug}`,
         })),
       );
+      stats.processed = rows.length;
       return rows.length;
-    } catch {
+    } catch (err) {
+      stats.failed = rows.length;
       await sql
         .query("update listings set expiry_notified_at = null where id = any($1::text[])", [rows.map((r) => r.id)])
         .catch(() => undefined);
-      return 0;
+      throw err;
     }
   } finally {
     running = false;

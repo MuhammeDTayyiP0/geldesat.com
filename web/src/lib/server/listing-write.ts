@@ -1,15 +1,15 @@
 import { z } from "zod";
-import { getSql } from "@/lib/db";
+import { getSql, type Sql } from "@/lib/db";
 import { maxActiveListingsFor } from "@/lib/account-type";
 import { cleanAttrs, type AttrValues } from "@/lib/listing-attrs";
-import { needsReReview, sameAttrs } from "@/lib/listing-status";
+import { assertRenewable, needsReReview, sameAttrs } from "@/lib/listing-status";
 import { asJson, formatPrice, listingSlug, newId, num } from "@/lib/utils";
 import { inheritedAttributes, ensureProfile, isActiveAdmin, rateLimit, assertImages, notify, notifyMany, normalizeTrPhone } from "./helpers";
 import { deleteUnusedListingImages } from "./upload.server";
 import { getAppConfig } from "./config";
 import { audit } from "./admin/common";
 import { notifySellerFollowers } from "./follows";
-import { notifyMatchingSavedSearches } from "./saved-searches";
+import { notifyMatchingSavedSearches, notifySavedPriceDrop } from "./saved-searches";
 import { categoryPath, getCategoryTree } from "./category-cache";
 import { clearCatalogCache } from "./catalog";
 
@@ -44,6 +44,43 @@ export async function assertNotClosing(sql: Pick<Awaited<ReturnType<typeof getSq
   if (rows[0]?.pending) throw new Error("Hesabınız silinme sürecinde. Önce hesabınızı geri alın.");
 }
 
+/** Take this lock before locking a listing or reading capacity. */
+export async function lockListingOwner(tx: Sql, userId: string) {
+  const [owner] = await tx.query<{ banned_at: unknown; deletion_requested_at: unknown }>(
+    "select banned_at, deletion_requested_at from profiles where user_id=$1 for update", [userId],
+  );
+  if (!owner || owner.banned_at || owner.deletion_requested_at) throw new Error("Bu hesapta ilan işlemi yapılamıyor.");
+}
+
+/** The caller holds the owner's profile lock for the entire write. */
+export async function assertCapacity(tx: Sql, userId: string, extra: number) {
+  const [row] = await tx.query<{ role: string; plan: string | null; used: number }>(
+    `select p.role, s.plan, (select count(*)::int from listings l where l.user_id=p.user_id
+      and l.status in ('ACTIVE','PENDING') and (l.expires_at is null or l.expires_at > now())) as used
+     from profiles p left join stores s on s.user_id=p.user_id where p.user_id=$1`, [userId],
+  );
+  if (!row) throw new Error("Profil bulunamadı.");
+  if (row.role === "ADMIN") return;
+  const limit = maxActiveListingsFor(row.plan ? "CORPORATE" : "INDIVIDUAL", row.plan);
+  if (row.used + extra > limit) {
+    throw new Error(`Aktif ilan limitiniz ${limit}. Bekleyen ilanlar dahil ${Math.max(0, limit - row.used)} boş yeriniz var.`);
+  }
+}
+
+export async function renewOwnerListing(sql: Sql, userId: string, id: string) {
+  await sql.transaction(async (tx) => {
+    await lockListingOwner(tx, userId);
+    const [row] = await tx.query<{status: string; expired: boolean}>(
+      "select status, expires_at <= now() as expired from listings where id=$1 and user_id=$2 for update", [id, userId],
+    );
+    if (!row) throw new Error("İlan bulunamadı");
+    assertRenewable(row.status);
+    if (row.expired && (row.status === "ACTIVE" || row.status === "PENDING")) await assertCapacity(tx, userId, 1);
+    await tx.query("update listings set expires_at=now()+interval '30 days', updated_at=now() where id=$1", [id]);
+  });
+  clearCatalogCache();
+}
+
 /** Shared write path for web server functions and the native mobile API. */
 export async function saveListingRecord(userId: string, data: ListingInputData) {
   rateLimit(`listing:${userId}`, 20, 60_000);
@@ -62,6 +99,15 @@ export async function saveListingRecord(userId: string, data: ListingInputData) 
   );
   if (profile[0]?.banned_at) throw new Error("Hesabınız askıya alınmış. İlan işlemi yapamazsınız.");
   if (profile[0]?.deletion_requested_at) throw new Error("Hesabınız silinme sürecinde. İlan vermek için önce hesabınızı geri alın.");
+  const sent = async (db = sql) =>
+    data.clientKey
+      ? (await db.query<{ id: string; slug: string; status: string }>(
+          "select id, slug, status from listings where user_id=$1 and client_key=$2",
+          [userId, data.clientKey],
+        ))[0]
+      : undefined;
+  const already = data.id ? undefined : await sent();
+  if (already) return already;
   if (!profile[0]?.phone && !data.phone) throw new Error("İlan vermek için profilinize telefon ekleyin.");
   // Only an explicit per-listing number is stored; otherwise the listing shows
   // the seller's current profile phone (revealPhone falls back to it).
@@ -130,11 +176,12 @@ export async function saveListingRecord(userId: string, data: ListingInputData) 
   if (data.id && existing) {
     await assertStoreOwner(ownerId);
     const txResult = await sql.transaction(async (tx) => {
+      await lockListingOwner(tx, ownerId);
       const lockedRows = await tx.query<{
         user_id: string; slug: string; listing_no: string | number; price: string | number; status: string; images: unknown;
-        title: string; description: string; category_id: string; attrs: unknown; currency: string | null;
+        title: string; description: string; category_id: string; attrs: unknown; currency: string | null; expired: boolean;
       }>(
-        "select user_id, slug, listing_no, price, status, images, title, description, category_id, attrs, currency from listings where id = $1 for update",
+        "select user_id, slug, listing_no, price, status, images, title, description, category_id, attrs, currency, (expires_at <= now()) as expired from listings where id = $1 for update",
         [data.id],
       );
       const locked = lockedRows[0];
@@ -151,6 +198,9 @@ export async function saveListingRecord(userId: string, data: ListingInputData) 
         !sameAttrs(attrs, asJson<AttrValues>(locked.attrs, {}));
       const reReview = !isAdmin && mode !== "none" && contentChanged && needsReReview(locked.status);
       const nextStatus = locked.status === "REJECTED" || reReview ? "PENDING" : locked.status;
+      if (nextStatus === "PENDING" && !locked.expired && !["ACTIVE","PENDING"].includes(locked.status)) {
+        await assertCapacity(tx, ownerId, 1);
+      }
       const clearRejection = nextStatus === "PENDING" || nextStatus === "ACTIVE";
       const nextCurrency = data.currency ?? locked.currency ?? "TRY";
       // The URL follows the title; old links still resolve by the trailing listing number.
@@ -166,7 +216,7 @@ export async function saveListingRecord(userId: string, data: ListingInputData) 
           saveLat, saveLng, JSON.stringify(data.images), JSON.stringify(attrs),
           phoneOverride, data.storeId || null, nextStatus, reReview, slug, nextCurrency, clearRejection],
       );
-      if (num(locked.price) !== data.price) await tx.query("insert into price_history (listing_id,price) values ($1,$2)", [data.id, data.price]);
+      if (num(locked.price) !== data.price || locked.currency !== nextCurrency) await tx.query("insert into price_history (listing_id,price) values ($1,$2)", [data.id, data.price]);
       return {
         slug,
         nextStatus,
@@ -176,6 +226,7 @@ export async function saveListingRecord(userId: string, data: ListingInputData) 
         listingNo: locked.listing_no,
         userId: locked.user_id,
         nextCurrency,
+        sameCurrency: locked.currency === nextCurrency,
         lockedImages,
       };
     });
@@ -186,10 +237,11 @@ export async function saveListingRecord(userId: string, data: ListingInputData) 
     if (txResult.prevStatus === "REJECTED" || txResult.reReview) {
       await notify(ownerId, "listing", "İlanınız tekrar incelemede", "Düzenlenen ilan onay kuyruğuna alındı.", `/ilan/${txResult.slug}`);
     }
-    if (txResult.prevStatus === "ACTIVE" && txResult.nextStatus === "ACTIVE" && data.price < txResult.prevPrice) {
+    if (txResult.prevStatus === "ACTIVE" && txResult.nextStatus === "ACTIVE" && txResult.sameCurrency && data.price < txResult.prevPrice) {
+      void notifySavedPriceDrop(sql, data.id).catch(err => console.warn("[saved-searches] price",err));
       void sql
         .query<{ user_id: string }>(
-          "select user_id from favorites where listing_id=$1 and user_id<>$2 limit 500",
+          "select user_id from favorites where listing_id=$1 and user_id<>$2",
           [data.id, ownerId],
         )
         .then((favs) =>
@@ -210,39 +262,15 @@ export async function saveListingRecord(userId: string, data: ListingInputData) 
   }
 
   await assertStoreOwner(userId);
-  if (!isAdmin) {
-    const [storeRow, countRows] = await Promise.all([
-      sql.query<{ plan: string }>("select plan from stores where user_id=$1 limit 1", [userId]),
-      sql.query<{ n: number }>(
-        "select count(*)::int as n from listings where user_id=$1 and status in ('ACTIVE', 'PENDING') and (expires_at is null or expires_at > now())",
-        [userId],
-      ),
-    ]);
-    const accountType = profile[0]?.account_type === "CORPORATE" || Boolean(storeRow[0]) ? "CORPORATE" : "INDIVIDUAL";
-    const maxActive = maxActiveListingsFor(accountType, storeRow[0]?.plan ?? null);
-    const used = num(countRows[0]?.n);
-    if (used >= maxActive) {
-      throw new Error(
-        accountType === "CORPORATE"
-          ? `Mağaza paketinizin aktif ilan limitine (${maxActive}) ulaştınız.`
-          : `Bireysel hesaplarda en fazla ${maxActive} aktif ilan yayınlayabilirsiniz. Daha fazla ilan için Kurumsal Hesaba geçebilirsiniz.`,
-      );
-    }
-  }
-  const sent = async () =>
-    data.clientKey
-      ? (await sql.query<{ id: string; slug: string; status: string }>(
-          "select id, slug, status from listings where user_id=$1 and client_key=$2",
-          [userId, data.clientKey],
-        ))[0]
-      : undefined;
-  const already = await sent();
-  if (already) return already;
   const id = newId("lst");
   const listingNo = (await sql.query<{ n: string }>("select nextval('listing_no_seq')::text as n"))[0].n;
   const slug = listingSlug(data.title, listingNo);
   const currency = data.currency ?? "TRY";
   const status = await sql.transaction(async (tx) => {
+    await lockListingOwner(tx, userId);
+    const prior = await sent(tx);
+    if (prior) return { winner: prior };
+    await assertCapacity(tx, userId, 1);
     // Claimed in one statement, so two listings sent together cannot both be "the first".
     const claimedFirst =
       mode === "first_free" &&
@@ -276,6 +304,10 @@ export async function saveListingRecord(userId: string, data: ListingInputData) 
       slug,
       userId,
       categorySlug: cat.slug,
+      hasImages: data.images.length > 0,
+      isStore: Boolean(data.storeId),
+      attrs,
+      neighborhood: data.neighborhood ?? null,
       city: data.city || null,
       district: data.district || null,
       price: data.price,

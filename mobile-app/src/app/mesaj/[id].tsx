@@ -1,3 +1,5 @@
+import { catchUpPages } from '@/lib/chat-sync';
+import { useFlag } from '@/lib/flags';
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, AppState, FlatList, Pressable, StyleSheet, TextInput, View } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
@@ -229,6 +231,8 @@ export default function ChatScreen() {
     jumpedRef.current = jumped;
   }, [jumped]);
   // Where the last catch-up started (phone clock, with a margin for clock drift).
+  const paged = useFlag('sohbet_esitleme_v2');
+  const syncing = useRef<string | null>(null);
   const syncedFrom = useRef<string | null>(null);
   // Open at the first unread message, once per load.
   const scrolledToUnread = useRef<number | null>(null);
@@ -307,26 +311,35 @@ export default function ChatScreen() {
 
   useEffect(() => {
     // A fresh page from the server: changes after it (an offer answered, a message deleted) come with the next catch-up.
-    if (syncedAt) syncedFrom.current = new Date(syncedAt - 2 * 60_000).toISOString();
-  }, [syncedAt]);
+    if (syncedAt) syncedFrom.current = data?.syncFrom ?? new Date(syncedAt - 2 * 60_000).toISOString();
+  }, [syncedAt, data?.syncFrom]);
   const catchUp = useCallback(() => {
     if (jumpedRef.current) return;
     const newest = [...messagesRef.current].reverse().find((m) => !m.pending);
     const after = syncedFrom.current ?? newest?.created_at;
-    if (!after) return;
-    const startedAt = new Date(Date.now() - 2 * 60_000).toISOString();
-    void chat
-      .poll(id, after)
-      .then((r) => {
-        if (jumpedRef.current) return;
-        syncedFrom.current = startedAt;
+    if (!after || syncing.current === id) return;
+    syncedFrom.current = after;
+    syncing.current = id;
+    let received = false;
+    void catchUpPages(
+      (cursor) => chat.poll(id, after, paged, cursor),
+      (r) => {
+        if (jumpedRef.current || syncedFrom.current !== after || syncing.current !== id) return false;
         const reads = new Map(r.reads.map((x) => [x.id, x.read_at]));
         setMessages((cur) => mergeMessages(cur, r.messages).map((m) => (reads.has(m.id) ? { ...m, read_at: reads.get(m.id) ?? m.read_at } : m)));
         setPresence({ online: r.other_online, lastSeen: r.other_last_seen });
-        if (r.messages.some((m) => m.sender_id !== me) && focusedRef.current) markRead();
-      })
-      .catch(() => undefined);
-  }, [id, me, markRead]);
+        received ||= r.messages.some((m) => m.sender_id !== me);
+        return true;
+      },
+      paged,
+    ).then((next) => {
+      if (!next || syncedFrom.current !== after || syncing.current !== id) return;
+      syncedFrom.current = next;
+      if (received && focusedRef.current && !awayRef.current) markRead();
+    }).catch(() => undefined).finally(() => {
+      if (syncing.current === id) syncing.current = null;
+    });
+  }, [id, me, markRead, paged]);
 
   // Live events for this chat, only while it is on screen; coming back catches up.
   useEffect(() => {
@@ -334,6 +347,11 @@ export default function ChatScreen() {
     if (messagesRef.current.length) catchUp();
     const off = subscribeChatStream((event) => {
       if (event.conversationId !== id) return;
+      if (event.type === 'sync') {
+        if (jumpedRef.current) setUnseen((n) => n + 1);
+        else catchUp();
+        return;
+      }
       if (event.type === 'message' || event.type === 'message_update') {
         const msg = event.message as ChatMessage;
         const normalized: ChatMessage = { ...msg, kind: msg.kind ?? 'text', meta: msg.meta ?? null, deleted: !!msg.deleted, reply: msg.reply ?? null };

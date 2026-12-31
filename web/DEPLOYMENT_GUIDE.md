@@ -63,3 +63,16 @@ konteyner açılırken otomatik uygulanır.
   adresi olmalı.
 - **Şifre sıfırlama "etkin değil" diyor:** `SMTP_HOST` ve `SMTP_FROM`
   tanımlanmamış.
+
+## Veri bütünlüğü ve geri yükleme
+
+- 0050 geçişinden önce PostgreSQL yedeği ve aynı ana ait bağımsız bir R2 nesne kopyası alın. Medya taşıma ve temizlik işlerini yedek süresince durdurun. Önce geçişi uygulayın, sonra web uygulamasını ve son olarak uyumlu mobil paketi yayınlayın. Birimi bilinmeyen eski fiyatlar dışa aktarımda kalır. Fiyat grafiği geçiş anındaki bilinen fiyatla başlar.
+- R2 taşıma betiğini önce `--dry-run` ile çalıştırın. Yazdığı nesneyi tekrar indirip içeriğini karşılaştırır. Kayıt bu sırada değiştiyse eski kopyayı kayda bağlamaz. Veritabanına bağlanamayan yüklemeler 24 saat sonra, silinen kayıtların nesneleri ilk temizlikte işlenir. Hatalı silmeler en erken 15 dakika sonra tekrar denenir. Zamanlanmış görevleri etkin tutun.
+- Geri yükleme sırasında yazma trafiğini ve zamanlanmış işleri durdurun. R2 kopyasını boş bir kovaya özgün nesne anahtarlarıyla, PostgreSQL yedeğini ayrı bir veritabanına geri yükleyin. İkisini aynı yedekleme anından seçin. Dört medya tablosundaki dolu r2_key değerlerinin kovada bulunduğunu doğrulayın. Avatar, sohbet, ilan ve OTA indirmelerini denedikten sonra trafiği ve temizliği yeniden açın. Mevcut kovayı doğrulama tamamlanana kadar koruyun.
+- Yönetim sistem ekranı bir R2 nesnesini HEAD ile kontrol eder. Kontrol 1,5 saniyeyi aşarsa veya bu süreçteki son 100 okumada en az 10 örnek üzerinden hata oranı %5'e ulaşırsa uyarı verir. Boş depoda yalnızca erişim kontrol edilir. Kuyruk ve son bakım sonucu aynı ekrandadır.
+
+## Çoklu süreçte sohbet denemesi
+
+Tek süreç varsayılandır. Deneme ortamında tüm web süreçlerinde `CHAT_CLUSTER=1` ile PostgreSQL bildirimlerini etkinleştirebilirsiniz. Her süreç LISTEN için bir ek kalıcı PostgreSQL bağlantısı açar. Oturum bazlı bağlantı gerekir. Mesaj metni taşınmaz. İstemci değişiklikleri kendi oturumuyla getirir. Bağlantısı kesilen bir sürecin çevrimiçi kayıtları en geç 65 saniyede geçersizleşir.
+
+Ayrı süreçlere bağlı iki kullanıcıyla mesaj, yazıyor bilgisi, görüldü, sekme kapatma ve bağlantıyı yeniden kurma akışlarını sınayın. İkinci süreç kapatıldığında çevrimiçi durumun düştüğünü, geri geldiğinde eksik mesajların tamamlandığını doğrulayın. Hız sınırlama ve önbellekler hâlâ süreç bazlıdır. Bu kontroller tamamlanana kadar canlıda tek replika kullanın.

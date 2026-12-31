@@ -26,7 +26,7 @@ import {
 } from 'lucide-react-native';
 import { errorMessage } from '@/api/client';
 import { account, catalog, geo, myListings, uploads } from '@/api/endpoints';
-import { keys, queryClient, useMe } from '@/api/queries';
+import { invalidateOwnerListings, keys, queryClient, useMe } from '@/api/queries';
 import type { AttrDef, Category } from '@/api/types';
 import { useSession } from '@/auth/session';
 import { NEIGHBORHOODS } from '@/data/neighborhoods';
@@ -512,7 +512,7 @@ function PostForm({ editId, copyFrom, owner }: { editId?: string; copyFrom?: str
 
   const discardOfferedDraft = () => {
     setOfferedDraft(null);
-    void clearDraft();
+    void clearDraft(owner);
   };
 
   const clearNewForm = async () => {
@@ -535,7 +535,7 @@ function PostForm({ editId, copyFrom, owner }: { editId?: string; copyFrom?: str
     setFieldErrors({});
     setMaxReachedIdx(0);
     setStep('category');
-    void clearDraft();
+    void clearDraft(owner);
     toast.info('Form temizlendi.');
   };
 
@@ -828,8 +828,8 @@ function PostForm({ editId, copyFrom, owner }: { editId?: string; copyFrom?: str
         storeId: editId ? (editStoreIdRef.current ?? undefined) : meData?.store?.id,
         clientKey: editId ? undefined : draft.clientKey,
       });
-      if (!editId) await clearDraft();
-      void queryClient.invalidateQueries({ queryKey: keys.myListings });
+      if (!editId) await clearDraft(owner);
+      invalidateOwnerListings();
       void queryClient.invalidateQueries({ queryKey: keys.me });
       void queryClient.invalidateQueries({ queryKey: ['listing'] });
       toast.success(

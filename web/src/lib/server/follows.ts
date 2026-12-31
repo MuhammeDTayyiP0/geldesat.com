@@ -4,7 +4,7 @@ import { authMiddleware } from "@/lib/auth/middleware";
 import { getSessionUser } from "@/lib/auth/verify.server";
 import { getSql, type Sql } from "@/lib/db";
 import { asIso, num } from "@/lib/utils";
-import { ensureProfile, notify, notifyMany, rateLimit } from "./helpers";
+import { ensureProfile, notifyMany, rateLimit } from "./helpers";
 
 type QuerySql = Pick<Sql, "query">;
 
@@ -135,8 +135,7 @@ export async function notifySellerFollowers(
          where (b.blocker_id = $1 and b.blocked_id = sf.follower_id)
             or (b.blocker_id = sf.follower_id and b.blocked_id = $1)
        )
-     order by sf.created_at desc
-     limit 500`,
+     order by sf.created_at desc`,
     [listing.userId],
   );
   if (!followers.length) return 0;

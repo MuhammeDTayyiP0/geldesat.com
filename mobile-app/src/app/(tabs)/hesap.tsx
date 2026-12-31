@@ -2,7 +2,7 @@ import { useRef, type ComponentRef } from 'react';
 import { Pressable, RefreshControl, ScrollView, StyleSheet, View } from 'react-native';
 import { useRouter, useScrollToTop, type Href } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { Bell, Bookmark, ChevronRight, Heart, History, LayoutGrid, MessageCircle, Pencil, Rocket, Settings, Store, UserCheck } from 'lucide-react-native';
+import { Bell, Bookmark, ChevronRight, Heart, History, LayoutGrid, MessageCircle, Pencil, Settings, Store, UserCheck } from 'lucide-react-native';
 import { keys, queryClient, useCounts, useMe } from '@/api/queries';
 import { useSession } from '@/auth/session';
 import { formatNumber } from '@/lib/format';
@@ -11,8 +11,6 @@ import { useFlag } from '@/lib/flags';
 
 export default function AccountScreen() {
   const { c } = useTheme();
-  // Doping sales are closed while this is off: no entry points to an empty shop (K11).
-  const dopingOn = useFlag('doping_enabled');
   const kayitliAramalar = useFlag('kayitli_aramalar');
   const saticiTakip = useFlag('satici_takip');
   const insets = useSafeAreaInsets();
@@ -171,7 +169,7 @@ export default function AccountScreen() {
             onPress={() => router.push('/bildirimler')}
           />
         </RowGroup>
-        {!me.data?.store || dopingOn ? (
+        {!me.data?.store ? (
           <RowGroup>
             {!me.data?.store ? (
               <ListRow
@@ -181,7 +179,6 @@ export default function AccountScreen() {
                 onPress={() => router.push('/ayarlar/magaza')}
               />
             ) : null}
-            {dopingOn ? <ListRow icon={Rocket} label="Doping" detail="İlanınızı öne çıkarın" onPress={() => router.push('/doping')} /> : null}
           </RowGroup>
         ) : null}
         <RowGroup>

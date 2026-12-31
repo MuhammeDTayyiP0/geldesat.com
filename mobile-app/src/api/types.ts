@@ -339,6 +339,7 @@ export type Conversation = {
 };
 
 export type Thread = {
+  syncFrom?: string;
   conversation: {
     id: string;
     role: 'buying' | 'selling';

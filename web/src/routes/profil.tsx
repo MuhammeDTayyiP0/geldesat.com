@@ -1,8 +1,7 @@
 import { ErrorState } from "@/components/common/ErrorState";
-import { useFlag } from "@/lib/use-flag";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
-import { ChevronRight, LayoutGrid, MessageCircle, Pencil, PlusCircle, Rocket, Settings, Star, Store } from "lucide-react";
+import { ChevronRight, LayoutGrid, MessageCircle, Pencil, PlusCircle, Settings, Star, Store } from "lucide-react";
 import { getMe } from "@/lib/server/account";
 import { RedirectToSignIn } from "@/lib/auth/gates";
 import { useCurrentUserState } from "@/lib/auth/use-current-user";
@@ -25,7 +24,6 @@ type Me = Awaited<ReturnType<typeof getMe>>;
  * public profile (/satici/$id, "Profilimi gör"); editing lives under /ayarlar.
  */
 function AccountHub() {
-  const dopingOn = useFlag("doping_enabled");
   const { user, isPending } = useCurrentUserState();
   const [me, setMe] = useState<Me | null>(null);
   const { counts } = useAccountMeta();
@@ -136,7 +134,7 @@ function AccountHub() {
           <QuickCard to="/ayarlar" icon={<Settings className="size-5" />} label="Ayarlar" hint="Profil, güvenlik, gizlilik, bildirimler" />
         </div>
 
-        {!me?.store || dopingOn ? (
+        {!me?.store ? (
           <ul className="divide-y divide-border overflow-hidden rounded-2xl border border-border bg-surface">
             {!me?.store ? (
               <HubRow
@@ -146,7 +144,6 @@ function AccountHub() {
                 hint="İşletme başvurusu ile mağaza vitrini ve yüksek ilan limiti"
               />
             ) : null}
-            {dopingOn ? <HubRow to="/doping" icon={<Rocket className="size-4.5" />} label="Doping" hint="İlanınızı öne çıkarın" /> : null}
           </ul>
         ) : null}
 

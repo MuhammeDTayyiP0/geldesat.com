@@ -18,7 +18,7 @@ import { useFlag } from '@/lib/flags';
 import { formatNumber, uniqueById } from '@/lib/format';
 import { Button, CountDot, EmptyState, ErrorState, IconButton, Skeleton, Text, Wordmark, hairline, radius, space, toast, useTheme } from '@/ui';
 
-const PAGE = 20;
+const PAGE = 24;
 
 /** Admin → Ayarlar → Mobil ana sayfa bölümleri; the server sends the same default. */
 const DEFAULT_SECTIONS = ['hero', 'categories', 'featured', 'recent', 'stats'];
@@ -49,7 +49,13 @@ export default function DiscoverScreen() {
   const feed = useInfiniteQuery({
     queryKey: keys.rail('latest'),
     initialPageParam: 0,
-    queryFn: ({ pageParam }) => catalog.listings({ limit: PAGE, offset: pageParam, sort: 'date_desc' }),
+    queryFn: async ({ pageParam }) => {
+      if (!pageParam) {
+        const rails = await queryClient.fetchQuery({queryKey:keys.homeRails, queryFn:catalog.homeRails, staleTime:30_000});
+        return { listings:rails.latest, total:rails.latestPages*PAGE };
+      }
+      return catalog.listings({ limit: PAGE, offset: pageParam, sort: 'newest' });
+    },
     getNextPageParam: (last, pages) => {
       const loaded = pages.reduce((n, p) => n + p.listings.length, 0);
       return last.listings.length === PAGE && loaded < last.total ? loaded : undefined;

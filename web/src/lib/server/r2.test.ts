@@ -48,53 +48,57 @@ test("putR2Object, getR2Object, deleteR2Objects, and resolveStoredMedia work wit
   const store = new Map<string, { body: Buffer; contentType: string }>();
   const seenHeaders: Array<{ method: string; path: string; auth?: string; sha?: string; date?: string }> = [];
 
-  const server = http.createServer((req, res) => {
-    const chunks: Buffer[] = [];
-    req.on("data", (c) => chunks.push(c));
-    req.on("end", () => {
-      const urlPath = req.url ?? "/";
-      seenHeaders.push({
-        method: req.method ?? "",
-        path: urlPath,
-        auth: typeof req.headers.authorization === "string" ? req.headers.authorization : undefined,
-        sha: typeof req.headers["x-amz-content-sha256"] === "string" ? req.headers["x-amz-content-sha256"] : undefined,
-        date: typeof req.headers["x-amz-date"] === "string" ? req.headers["x-amz-date"] : undefined,
-      });
-      if (req.method === "PUT") {
-        store.set(urlPath, {
-          body: Buffer.concat(chunks),
-          contentType: String(req.headers["content-type"] ?? "application/octet-stream"),
-        });
-        res.writeHead(200);
-        res.end();
-        return;
-      }
-      if (req.method === "GET") {
-        const hit = store.get(urlPath);
-        if (!hit) {
-          res.writeHead(404);
-          res.end("Not Found");
-          return;
-        }
-        res.writeHead(200, { "Content-Type": hit.contentType });
-        res.end(hit.body);
-        return;
-      }
-      if (req.method === "DELETE") {
-        store.delete(urlPath);
-        res.writeHead(204);
-        res.end();
-        return;
-      }
-      res.writeHead(405);
-      res.end();
+  function handle(method: string, urlPath: string, headers: Headers, body: Buffer) {
+    seenHeaders.push({
+      method,
+      path: urlPath,
+      auth: headers.get("authorization") ?? undefined,
+      sha: headers.get("x-amz-content-sha256") ?? undefined,
+      date: headers.get("x-amz-date") ?? undefined,
     });
+    if (method === "PUT") {
+      store.set(urlPath, { body, contentType: headers.get("content-type") ?? "application/octet-stream" });
+      return new Response(null);
+    }
+    if (method === "GET") {
+      const hit = store.get(urlPath);
+      return hit
+        ? new Response(new Uint8Array(hit.body), { headers: { "content-type": hit.contentType } })
+        : new Response(null, { status: 404 });
+    }
+    if (method === "DELETE") {
+      store.delete(urlPath);
+      return new Response(null, { status: 204 });
+    }
+    return new Response(null, { status: 405 });
+  }
+  const server = http.createServer(async (req, res) => {
+    const chunks: Buffer[] = [];
+    for await (const chunk of req) chunks.push(chunk);
+    const response = handle(req.method ?? "", req.url ?? "/", new Headers(req.headers as Record<string, string>), Buffer.concat(chunks));
+    res.writeHead(response.status, Object.fromEntries(response.headers));
+    res.end(Buffer.from(await response.arrayBuffer()));
   });
-
-  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-  const addr = server.address();
-  assert.ok(addr && typeof addr !== "string");
-  const endpoint = `http://127.0.0.1:${addr.port}`;
+  const originalFetch = globalThis.fetch;
+  let endpoint = "https://r2.test.invalid";
+  try {
+    await new Promise<void>((resolve, reject) => {
+      server.once("error", reject);
+      server.listen(0, "127.0.0.1", resolve);
+    });
+    const addr = server.address();
+    assert.ok(addr && typeof addr !== "string");
+    endpoint = `http://127.0.0.1:${addr.port}`;
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code !== "EPERM") throw err;
+    // Sandboxed jobs cannot listen. Exercise the same handler and all assertions.
+    globalThis.fetch = async (url, init) => {
+      const req = new Request(url, init);
+      const target = new URL(req.url);
+      assert.equal(target.origin, endpoint);
+      return handle(req.method, target.pathname, req.headers, Buffer.from(await req.arrayBuffer()));
+    };
+  }
 
   try {
     await withEnv(
@@ -129,12 +133,16 @@ test("putR2Object, getR2Object, deleteR2Objects, and resolveStoredMedia work wit
         const putReq = seenHeaders.find((h) => h.method === "PUT");
         assert.ok(putReq);
         assert.equal(putReq.path, "/media-bucket/listings/test_photo.webp");
-        assert.match(putReq.auth ?? "", /^AWS4-HMAC-SHA256 Credential=AKIA_TEST\/\d{8}\/auto\/s3\/aws4_request, SignedHeaders=host;x-amz-content-sha256;x-amz-date, Signature=[0-9a-f]{64}$/);
+        assert.match(
+          putReq.auth ?? "",
+          /^AWS4-HMAC-SHA256 Credential=AKIA_TEST\/\d{8}\/auto\/s3\/aws4_request, SignedHeaders=host;x-amz-content-sha256;x-amz-date, Signature=[0-9a-f]{64}$/,
+        );
         assert.match(putReq.sha ?? "", /^[0-9a-f]{64}$/);
         assert.match(putReq.date ?? "", /^\d{8}T\d{6}Z$/);
       },
     );
   } finally {
-    await new Promise<void>((resolve) => server.close(() => resolve()));
+    globalThis.fetch = originalFetch;
+    if (server.listening) await new Promise<void>((resolve) => server.close(() => resolve()));
   }
 });

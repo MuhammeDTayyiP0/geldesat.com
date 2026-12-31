@@ -16,12 +16,17 @@ export const Route = createFileRoute("/api/mobile/my-listings")({
           const userId = await getMobileUserId(request);
           if (!userId) return Response.json({ success: false, error: "Giriş yapmanız gerekiyor." }, { status: 401 });
           const sql = await getSql();
-          const rows = await queryOwnerListings(sql, userId, true);
+          const params = new URL(request.url).searchParams;
+          const rows = await queryOwnerListings(sql, userId, true, {
+            paged: params.get("paged")==="1", before: params.get("before") ?? undefined,
+            status:params.get("status") ?? undefined,
+          });
           return Response.json({ success: true, listings: rows.map((row) => {
             const listing = mapListing(row);
             // The app shows exactly what the server would accept.
             return {
               ...listing,
+              nextPage: row.nextPage ?? null,
               rejection_reason: row.rejection_reason ? String(row.rejection_reason) : null,
               fav_count: Number(row.fav_count ?? 0),
               message_count: Number(row.message_count ?? 0),

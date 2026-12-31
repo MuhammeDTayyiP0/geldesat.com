@@ -1,3 +1,4 @@
+import type { Sql } from "@/lib/db";
 import { createHash, createHmac } from "node:crypto";
 
 type R2Config = {
@@ -49,7 +50,7 @@ function buildObjectUrl(cfg: R2Config, key: string): URL {
 
 function signRequest(
   cfg: R2Config,
-  method: "GET" | "PUT" | "DELETE",
+  method: "GET" | "PUT" | "DELETE" | "HEAD",
   key: string,
   payloadHash: string,
 ): { url: string; headers: Record<string, string> } {
@@ -98,14 +99,22 @@ function signRequest(
 }
 
 const EMPTY_SHA256 = sha256Hex("");
+const recentReads: boolean[] = [];
+
+async function readObject(url: string, init: RequestInit) {
+  let success = false;
+  try {
+    const response = await fetch(url, init);
+    success = response.ok;
+    return response;
+  } finally {
+    recentReads.push(success);
+    if (recentReads.length > 100) recentReads.shift();
+  }
+}
 
 /** Upload an object to Cloudflare R2 using SigV4. Throws on configuration or HTTP failure. */
-export async function putR2Object(
-  key: string,
-  body: Uint8Array | Buffer,
-  contentType: string,
-  options?: { timeoutMs?: number },
-): Promise<void> {
+export async function putR2Object(key: string, body: Uint8Array | Buffer, contentType: string, options?: { timeoutMs?: number }): Promise<void> {
   const cfg = getR2Config();
   if (!cfg) throw new Error("Cloudflare R2 yapılandırılmamış.");
   const payloadHash = sha256Hex(body);
@@ -133,7 +142,7 @@ export async function getR2Object(key: string, options?: { timeoutMs?: number })
   if (!cfg) return null;
   const { url, headers } = signRequest(cfg, "GET", key, EMPTY_SHA256);
   const timeoutMs = options?.timeoutMs ?? 15_000;
-  const res = await fetch(url, {
+  const res = await readObject(url, {
     method: "GET",
     headers,
     signal: AbortSignal.timeout(timeoutMs),
@@ -146,44 +155,96 @@ export async function getR2Object(key: string, options?: { timeoutMs?: number })
   return Buffer.from(await res.arrayBuffer());
 }
 
-/** Best-effort concurrent deletion of R2 objects; logs warnings on failures without throwing. */
-export async function deleteR2Objects(keys: readonly (string | null | undefined)[]): Promise<void> {
-  const cfg = getR2Config();
-  if (!cfg) return;
-  const unique = [...new Set(keys.filter((k): k is string => Boolean(k && k.trim())))];
-  if (!unique.length) return;
+/** A new, unique object key is reserved before uploading. The attach trigger cancels cleanup. */
+export async function uploadMedia(sql: Sql, key: string, body: Uint8Array, contentType: string, options?: { timeoutMs?: number }) {
+  await sql.query("insert into media_cleanup(object_key,due_at) values ($1,now()+interval '24 hours')", [key]);
+  await putR2Object(key, body, contentType, options);
+}
 
-  const CONCURRENCY = 6;
-  for (let i = 0; i < unique.length; i += CONCURRENCY) {
-    const chunk = unique.slice(i, i + CONCURRENCY);
+async function removeObject(key: string) {
+  const cfg = getR2Config();
+  if (!cfg) throw new Error("R2 ayarları eksik.");
+  const { url, headers } = signRequest(cfg, "DELETE", key, EMPTY_SHA256);
+  const res = await fetch(url, { method: "DELETE", headers, signal: AbortSignal.timeout(10_000) });
+  if (!res.ok && res.status !== 404) throw new Error(`R2 DELETE failed (${res.status})`);
+}
+
+export async function deleteR2Objects(keys: readonly (string | null | undefined)[]) {
+  for (const key of new Set(keys)) if (key) await removeObject(key);
+}
+
+/** Claim a bounded batch; retries survive process exits. New uploads never reuse old keys. */
+export async function drainMediaCleanup(sql: Sql, stats?: { processed: number; skipped: number }) {
+  const rows = await sql.query<{ object_key: string }>(
+    `update media_cleanup set attempts=attempts+1, due_at=now()+interval '15 minutes'
+     where object_key in (select object_key from media_cleanup where due_at<=now()
+       order by due_at limit 60 for update skip locked) returning object_key`,
+  );
+  if (!rows.length) return 0;
+  const keys = rows.map((r) => r.object_key);
+  const referenced = await sql.query<{ r2_key: string }>(
+    ["ota_assets", "user_avatars", "mobile_listing_images", "chat_images"]
+      .map((table) => `select r2_key from ${table} where r2_key=any($1::text[])`)
+      .join(" union all "),
+    [keys],
+  );
+  const keep = new Set(referenced.map((r) => r.r2_key));
+  const done: string[] = [];
+  for (let i = 0; i < keys.length; i += 6) {
     await Promise.all(
-      chunk.map(async (key) => {
+      keys.slice(i, i + 6).map(async (key) => {
         try {
-          const { url, headers } = signRequest(cfg, "DELETE", key, EMPTY_SHA256);
-          const res = await fetch(url, {
-            method: "DELETE",
-            headers,
-            signal: AbortSignal.timeout(10_000),
-          });
-          if (!res.ok && res.status !== 404) {
-            console.warn(`[r2] DELETE failed (${res.status}) for ${key}`);
-          }
+          if (!keep.has(key)) await removeObject(key);
+          done.push(key);
         } catch (err) {
-          console.warn(`[r2] DELETE error for ${key}`, err);
+          console.warn("[r2] retry scheduled", err);
         }
       }),
     );
   }
+  if (done.length) await sql.query("delete from media_cleanup where object_key=any($1::text[]) and attempts>0", [done]);
+  if (stats) {
+    stats.processed += done.length - keep.size;
+    stats.skipped += keep.size;
+  }
+  return rows.length - done.length;
+}
+
+export async function mediaStorageCheck(sql: Sql) {
+  const cfg = getR2Config();
+  const [sample] = await sql.query<{ r2_key: string }>(
+    ["mobile_listing_images", "user_avatars", "chat_images", "ota_assets"]
+      .map((table) => `(select r2_key from ${table} where r2_key is not null limit 1)`)
+      .join(" union all ") + " limit 1",
+  );
+  if (!cfg) return { ok: !sample, label: sample ? "R2 ayarları eksik" : "Yerel depolama" };
+  const failed = recentReads.filter((ok) => !ok).length;
+  const stats = recentReads.length ? " · Son " + recentReads.length + " okumada " + failed + " hata" : "";
+  const degraded = recentReads.length >= 10 && failed / recentReads.length >= 0.05;
+  const started = Date.now();
+  try {
+    const { url, headers } = signRequest(cfg, "HEAD", sample?.r2_key ?? "healthcheck", EMPTY_SHA256);
+    const res = await fetch(url, { method: "HEAD", headers, signal: AbortSignal.timeout(3000) });
+    const ok = res.ok || (!sample && res.status === 404);
+    const elapsed = Date.now() - started;
+    const status = sample && res.status === 404 ? "Dosya bulunamadı" : ok ? "Bağlantı kuruldu" : "Erişim başarısız";
+    return { ok: ok && !degraded && elapsed < 1500, label: `R2 · ${status} · HTTP ${res.status} · ${elapsed} ms${stats}` };
+  } catch {
+    return { ok: false, label: "R2 erişim hatası" };
+  }
 }
 
 /** Resolve stored media bytes from R2 (if `r2_key` is set) or fallback to Postgres `data`. */
-export async function resolveStoredMedia(row: {
-  data?: Uint8Array | Buffer | null;
-  r2_key?: string | null;
-}): Promise<Buffer | null> {
+export async function resolveStoredMedia(row: { data?: Uint8Array | Buffer | null; r2_key?: string | null }): Promise<Buffer | null> {
   if (row.r2_key) {
-    const fromR2 = await getR2Object(row.r2_key);
-    if (fromR2) return fromR2;
+    try {
+      if (!isR2Configured()) throw new Error("R2 ayarları eksik.");
+      const fromR2 = await getR2Object(row.r2_key);
+      if (fromR2) return fromR2;
+    } catch (err) {
+      if (!row.data) throw err;
+      console.warn("[r2] reading local copy", err);
+    }
   }
   if (row.data) return Buffer.from(row.data);
   return null;

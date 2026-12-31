@@ -6,6 +6,7 @@ import { asIso, asJson, formatPrice, newId, num } from "@/lib/utils";
 import { DELETE_WINDOW_MS, DELETED_MESSAGE_TEXT, EDIT_WINDOW_MS, MAX_TEMPLATE_LENGTH, MAX_TEMPLATES, type ChatMessage, type OfferStatus } from "@/lib/chat-shared";
 import { resolveUserPrefs } from "@/lib/user-prefs";
 import { ensureProfile, firstInWindow, notify, rateLimit, resetWindow } from "./helpers";
+import { accountPage, decodePage, trimPage, type PageOptions } from "./account-pages";
 import { chatVisibleTo, DELETED_USER_NAME, hideConversationFor } from "./retention";
 import {
   broadcastChatMessage,
@@ -397,7 +398,7 @@ export const deleteMessage = createServerFn({ method: "POST" })
   .handler(async ({ context, data }) => {
     rateLimit(`msg-del:${context.userId}`, 30, 60_000);
     const sql = await getSql();
-    const { conversationId, receiver, updatedRow, deletedR2Key } = await sql.transaction(async (tx) => {
+    const { conversationId, receiver, updatedRow } = await sql.transaction(async (tx) => {
       const rows = await tx.query<{ conversation_id: string; sender_id: string; created_at: string; kind: string; meta: unknown; content: string }>(
         "select conversation_id, sender_id, created_at, kind, meta, content from messages where id=$1 and deleted_at is null for update",
         [data.messageId],
@@ -413,17 +414,15 @@ export const deleteMessage = createServerFn({ method: "POST" })
           throw new Error("Sonuçlanmış teklif kartları silinemez.");
         }
       }
-      let deletedR2Key: string | null = null;
       if (m.kind === "image") {
         const imageId = asJson<{ image_id?: string }>(m.meta, {}).image_id;
         // While a report on this chat is open the photo stays as evidence, unseen by the two people.
         const reported = await tx.query("select 1 from reports where conversation_id=$1 and status='OPEN' limit 1", [m.conversation_id]);
         if (imageId && !reported[0]) {
-          const deleted = await tx.query<{ r2_key: string | null }>(
-            "delete from chat_images where id=$1 returning r2_key",
+          await tx.query(
+            "delete from chat_images where id=$1",
             [imageId],
           );
-          deletedR2Key = deleted[0]?.r2_key ?? null;
         }
       }
       // A deleted IBAN or phone must not live on in the bell list or the push preview.
@@ -439,12 +438,8 @@ export const deleteMessage = createServerFn({ method: "POST" })
         `update messages set deleted_at=now(), content=$2, meta=null where id=$1 returning ${MSG_COLUMNS}`,
         [data.messageId, DELETED_MESSAGE_TEXT],
       );
-      return { conversationId: m.conversation_id, receiver: otherUserId, updatedRow: updated[0], deletedR2Key };
+      return { conversationId: m.conversation_id, receiver: otherUserId, updatedRow: updated[0] };
     });
-    if (deletedR2Key) {
-      const { deleteR2Objects } = await import("./r2.server");
-      void deleteR2Objects([deletedR2Key]);
-    }
     const msg = mapMsg(updatedRow);
     broadcastChatUpdate(conversationId, msg);
     if (receiver) broadcastUserInbox(receiver, { type: "inbox_ping", conversationId });
@@ -452,12 +447,11 @@ export const deleteMessage = createServerFn({ method: "POST" })
   });
 
 /** Inbox: my visible chats with the other person, listing, last message and unread count. */
-export const listConversations = createServerFn({ method: "GET" })
-  .middleware([authMiddleware])
-  .handler(async ({ context }) => {
-    const sql = await getSql();
+export async function conversationPage(sql:Sql,userId:string,options?: PageOptions & {archived?:boolean}) {
+    const cursor = decodePage(options);
+    const pin = "(case when cv.buyer_id=$1 then cv.buyer_pinned_at else cv.seller_pinned_at end)";
     const rows = await sql.query<Record<string, unknown>>(
-      `select cv.id, cv.listing_id, cv.buyer_id, cv.seller_id, cv.updated_at,
+      `select cv.updated_at::text as page_at, ${pin}::text as page_pin, cv.id, cv.listing_id, cv.buyer_id, cv.seller_id, cv.updated_at,
               l.title as listing_title, l.slug as listing_slug, l.images->>0 as listing_image, l.price, l.currency, l.status as listing_status,
               op.display_name as other_name, op.avatar_url as other_avatar, coalesce(op.deletion_requested_at, op.banned_at) as other_closing,
               case when cv.buyer_id = $1 then cv.seller_id else cv.buyer_id end as other_id,
@@ -484,12 +478,24 @@ export const listConversations = createServerFn({ method: "GET" })
          where m.conversation_id = cv.id and m.sender_id <> $1 and m.read_at is null
        ) u on true
        where (cv.buyer_id = $1 or cv.seller_id = $1) and ${chatVisibleTo("$1")}
-       order by (case when cv.buyer_id = $1 then cv.buyer_pinned_at else cv.seller_pinned_at end) desc nulls last, cv.updated_at desc
-       limit 300`,
-      [context.userId],
+         and ($2::boolean is null or ((case when cv.buyer_id=$1 then cv.buyer_archived_at else cv.seller_archived_at end) is not null)=$2)
+         and ($3::timestamptz is null or
+           (coalesce(${pin},'-infinity'::timestamptz),cv.updated_at,cv.id) <
+           (coalesce($4::timestamptz,'-infinity'::timestamptz),$3::timestamptz,$5::text))
+       order by ${pin} desc nulls last, cv.updated_at desc, cv.id desc limit $6`,
+      [userId,options?.archived ?? null,cursor?.at ?? null,cursor?.pin ?? null,cursor?.id ?? null,options?.paged ? 101 : null],
     );
+    return trimPage(rows,options);
+}
+
+export const listConversations = createServerFn({ method: "GET" })
+  .middleware([authMiddleware])
+  .validator(accountPage.extend({archived:z.boolean().optional()}).optional())
+  .handler(async ({ context, data }) => {
+    const rows = await conversationPage(await getSql(),context.userId,data);
     return rows.map((r) => ({
       id: String(r.id),
+      nextPage: r.nextPage ? String(r.nextPage) : null,
       role: (String(r.buyer_id) === context.userId ? "buying" : "selling") as "buying" | "selling",
       listing_id: r.listing_id ? String(r.listing_id) : "",
       listing_title: r.listing_title ? String(r.listing_title) : "İlan kaldırıldı",
@@ -524,6 +530,7 @@ export const getThread = createServerFn({ method: "POST" })
     const sql = await getSql();
     const conv = await myConversation(sql, data.conversationId, context.userId);
     const otherId = otherOf(conv, context.userId);
+    const syncFrom = new Date(Date.now() - 120_000).toISOString();
     const [head, blockRows, page] = await Promise.all([
       sql.query<Record<string, unknown>>(
         `select l.title, l.slug, l.images->>0 as listing_image, l.price, l.currency, l.status as listing_status,
@@ -560,6 +567,7 @@ export const getThread = createServerFn({ method: "POST" })
     const messages = page.slice(0, THREAD_PAGE).reverse().map((m) => mapMsg(m, !showReads && String(m.sender_id) === context.userId));
     const firstUnread = messages.find((m) => m.sender_id !== context.userId && !m.read_at && !m.deleted);
     return {
+      syncFrom,
       conversation: {
         id: conv.id,
         role: sideOf(conv, context.userId) === "buyer" ? ("buying" as const) : ("selling" as const),
@@ -612,32 +620,45 @@ export const loadOlderMessages = createServerFn({ method: "POST" })
     };
   });
 
+/** Keep the database timestamp at full precision for equal-time batches. */
+export async function readChatChanges(sql: Sql, id: string, after: string, paged = false, cursor?: {at:string;id:string}) {
+  const rows = await sql.query<Record<string,unknown>>(
+    `select ${MSG_COLUMNS}, greatest(created_at,updated_at)::text as change_at
+     from messages where conversation_id=$1
+       and (greatest(created_at,updated_at),id) > ($2::timestamptz,$3::text)
+     order by greatest(created_at,updated_at),id limit $4`,
+    [id,cursor?.at ?? after,cursor?.id ?? "",paged ? 101 : 100],
+  );
+  const last = rows[99];
+  return {
+    rows: rows.slice(0,100),
+    cursor: rows.length > 100 ? {at:String(last.change_at),id:String(last.id)} : null,
+  };
+}
+
 /**
  * Fallback for missed live events: messages after `after`, changed messages
  * and fresh read receipts. Also refreshes the other person's presence.
  */
 export const pollThread = createServerFn({ method: "POST" })
   .middleware([authMiddleware])
-  .validator(z.object({ conversationId: z.string(), after: z.string() }))
+  .validator(z.object({ conversationId: z.string(), after: z.string(), paged: z.boolean().optional(),
+    cursor: z.object({at:z.string().max(64),id:z.string().max(128)}).optional() }))
   .handler(async ({ context, data }) => {
     const sql = await getSql();
     const conv = await myConversation(sql, data.conversationId, context.userId);
     const otherId = otherOf(conv, context.userId);
     const after = new Date(data.after);
     const afterIso = Number.isNaN(after.getTime()) ? new Date(Date.now() - 60_000).toISOString() : after.toISOString();
+    const syncFrom = new Date(Date.now() - 120_000).toISOString();
     const [profRows, fresh, reads, blocked] = await Promise.all([
       sql.query<{ user_id: string; read_receipts: boolean; last_seen_at: string | null }>(
         "select user_id, read_receipts, last_seen_at from profiles where user_id = any($1::text[])",
         [[context.userId, otherId]],
       ),
-      sql.query<Record<string, unknown>>(
-        `select ${MSG_COLUMNS} from messages
-         where conversation_id=$1 and (created_at > $2::timestamptz or updated_at > $2::timestamptz)
-         order by created_at asc limit 100`,
-        [conv.id, afterIso],
-      ),
-      sql.query<{ id: string; read_at: string }>(
-        "select id, read_at from messages where conversation_id=$1 and sender_id=$2 and read_at > $3::timestamptz - interval '60 seconds' limit 200",
+      readChatChanges(sql, conv.id, afterIso, data.paged, data.cursor),
+      data.cursor ? [] : sql.query<{ id: string; read_at: string }>(
+        "select id, read_at from messages where conversation_id=$1 and sender_id=$2 and read_at > $3::timestamptz - interval '60 seconds'",
         [conv.id, context.userId, afterIso],
       ),
       blockedBetween(sql, context.userId, otherId),
@@ -646,7 +667,9 @@ export const pollThread = createServerFn({ method: "POST" })
     const showReads = (profById.get(otherId)?.read_receipts ?? true) && (profById.get(context.userId)?.read_receipts ?? true);
     const otherLastSeen = blocked ? null : profById.get(otherId)?.last_seen_at ?? null;
     return {
-      messages: fresh.map((m) => mapMsg(m, !showReads && String(m.sender_id) === context.userId)),
+      syncFrom,
+      cursor: fresh.cursor,
+      messages: fresh.rows.map((m) => mapMsg(m, !showReads && String(m.sender_id) === context.userId)),
       reads: showReads ? reads.map((r) => ({ id: String(r.id), read_at: asIso(r.read_at) })) : [],
       other_online: !blocked && isOnline(otherId),
       other_last_seen: otherLastSeen ? asIso(otherLastSeen) : null,
@@ -857,28 +880,21 @@ export const listBlockedUsers = createServerFn({ method: "GET" })
 
 /** Store a processed chat photo and send it as a message (called by /api/chat/image). */
 export async function sendChatPhoto(sql: Sql, userId: string, conversationId: string, imageId: string, data: Buffer): Promise<ChatMessage> {
-  const { deleteR2Objects, isR2Configured, putR2Object } = await import("./r2.server");
+  const { isR2Configured, uploadMedia } = await import("./r2.server");
   const conv = await myConversation(sql, conversationId, userId);
   await assertCanMessage(sql, userId, otherOf(conv, userId));
   const content = "📷 Fotoğraf";
   const r2Key = isR2Configured() ? `chat/${conv.id}/${imageId}.webp` : null;
   if (r2Key) {
-    await putR2Object(r2Key, data, "image/webp");
+    await uploadMedia(sql, r2Key, data, "image/webp");
   }
-  let msg: ChatMessage;
-  let duplicated: boolean;
-  try {
-    ({ msg, duplicated } = await sql.transaction(async (tx) => {
-      await tx.query(
-        "insert into chat_images (id, conversation_id, uploader_id, mime_type, data, r2_key, byte_size) values ($1,$2,$3,'image/webp',$4,$5,$6)",
-        [imageId, conv.id, userId, r2Key ? null : data, r2Key, data.byteLength],
-      );
-      return persistMessage(tx, conv, userId, { content, kind: "image", meta: { image_id: imageId } });
-    }));
-  } catch (err) {
-    if (r2Key) void deleteR2Objects([r2Key]);
-    throw err;
-  }
+  const { msg, duplicated } = await sql.transaction(async (tx) => {
+    await tx.query(
+      "insert into chat_images (id, conversation_id, uploader_id, mime_type, data, r2_key, byte_size) values ($1,$2,$3,'image/webp',$4,$5,$6)",
+      [imageId, conv.id, userId, r2Key ? null : data, r2Key, data.byteLength],
+    );
+    return persistMessage(tx, conv, userId, { content, kind: "image", meta: { image_id: imageId } });
+  });
   if (!duplicated) await emitDelivered(sql, conv, userId, msg, content);
   return msg;
 }

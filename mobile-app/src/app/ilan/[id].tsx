@@ -52,7 +52,7 @@ import {
 } from 'lucide-react-native';
 import { ApiError, errorMessage } from '@/api/client';
 import { follows, listings, myListings } from '@/api/endpoints';
-import { keys, queryClient } from '@/api/queries';
+import { invalidateOwnerListings, keys, queryClient } from '@/api/queries';
 import type { Listing, SellerResponseStats } from '@/api/types';
 import { useSession } from '@/auth/session';
 import { useRequireAuth } from '@/auth/useRequireAuth';
@@ -165,7 +165,7 @@ export default function ListingScreen() {
 
   const invalidateListing = () => {
     void queryClient.invalidateQueries({ queryKey: keys.listing(id) });
-    void queryClient.invalidateQueries({ queryKey: keys.myListings });
+    invalidateOwnerListings();
     void queryClient.invalidateQueries({ queryKey: keys.me });
   };
 
@@ -198,7 +198,7 @@ export default function ListingScreen() {
     mutationFn: (targetId: string) => myListings.action(targetId, { action: 'delete' }),
     onSuccess: () => {
       toast.success('İlan silindi');
-      void queryClient.invalidateQueries({ queryKey: keys.myListings });
+      invalidateOwnerListings();
       void queryClient.invalidateQueries({ queryKey: keys.me });
       router.replace('/ilanlarim');
     },

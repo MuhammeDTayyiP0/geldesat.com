@@ -324,7 +324,14 @@ function matchNeighborhoodName(city: string, district: string, raw: string | nul
   return list.find((h) => foldGeo(h) === n) ?? null;
 }
 
+function newListingKey() {
+  return typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
+      ? crypto.randomUUID()
+      : `w-${Date.now()}-${Math.random().toString(36).slice(2, 12)}`;
+}
+
 type ListingDraft = {
+  clientKey?: string;
   path: string[];
   title: string;
   description: string;
@@ -458,11 +465,7 @@ function PostForm() {
     images: string[];
     valuesJson: string;
   } | null>(null);
-  const clientKeyRef = useRef(
-    typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
-      ? crypto.randomUUID()
-      : `w-${Date.now()}-${Math.random().toString(36).slice(2, 12)}`,
-  );
+  const clientKeyRef = useRef(newListingKey());
   const [loaded, setLoaded] = useState(!editId && !copyId);
   const keepValuesFor = useRef<string | null>(null);
   const photoOriginals = useRef(new Map<string, PhotoOriginal>());
@@ -674,6 +677,7 @@ function PostForm() {
   // Drafts: a new listing survives a refresh or the back button; an edit warns before leaving.
   const draftKey = userId ? `geldesat:ilan-taslak:${userId}` : null;
   const draft: ListingDraft = {
+    clientKey: clientKeyRef.current,
     path,
     title,
     description,
@@ -966,6 +970,7 @@ function PostForm() {
   const priceNumber = Number(price) || 0;
 
   function resumeDraft(d: ListingDraft) {
+    if (d.clientKey) clientKeyRef.current = d.clientKey;
     // The server removes photos not attached to a listing after 24 hours.
     const photosGone = Date.now() - d.savedAt > PHOTO_KEEP_MS;
     keepValuesFor.current = d.path[d.path.length - 1] ?? null;
@@ -1077,6 +1082,7 @@ function PostForm() {
   }
 
   function discardDraft() {
+    clientKeyRef.current = newListingKey();
     setOfferedDraft(null);
     try {
       if (draftKey) localStorage.removeItem(draftKey);

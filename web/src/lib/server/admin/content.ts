@@ -8,7 +8,7 @@ import { DEFAULT_FLAGS, getAppConfig, setAppConfig } from "../config";
 import { FLAG_NAME_PATTERN, FLAG_PLATFORMS, VERSION_PATTERN, normalizeFlags } from "@/lib/flags";
 import { clearSiteSettingsCache, loadSiteSettings } from "../catalog";
 import { mailConfigured } from "../mail";
-import { isR2Configured } from "../r2.server";
+import { mediaStorageCheck } from "../r2.server";
 import { safeRedirect } from "@/lib/auth/sign-in-gate";
 import { adminMiddleware, audit, likeTerm, paged, paging, PageInput, ts, Where } from "./common";
 import { mapAudit } from "./dashboard";
@@ -499,6 +499,10 @@ export const adminSystemInfo = createServerFn({ method: "GET" })
     const counts = Object.fromEntries(countEntries) as Record<string, number>;
     const env = (key: string) => Boolean(process.env[key]?.trim());
     const mem = process.memoryUsage();
+    const [pending] = await sql.query<{n:number}>("select count(*)::int as n from media_cleanup where attempts>0 or due_at<=now()");
+    const storage = await mediaStorageCheck(sql);
+    const lastRun = await getAppConfig<{ok:boolean;results:Record<string,string>} | null>("cron_last_result", null);
+    const failed = Object.entries(lastRun?.results ?? {}).filter(([,state])=>state==="error").map(([key])=>key);
     return {
       database: { source: dbSource, version: version.split(" on ")[0], size, imageBytes, sessions },
       lastCronRun: await getAppConfig<string | null>("cron_last_run", null),
@@ -511,7 +515,9 @@ export const adminSystemInfo = createServerFn({ method: "GET" })
         { key: "google", label: "Google ile giriş", ok: env("GOOGLE_CLIENT_ID") && env("GOOGLE_CLIENT_SECRET") },
         { key: "cron", label: "Zamanlanmış görevler (CRON_SECRET)", ok: env("CRON_SECRET") },
         { key: "ota", label: "Uygulama güncellemeleri (OTA_PUBLISH_TOKEN)", ok: (process.env.OTA_PUBLISH_TOKEN?.trim().length ?? 0) >= 24 },
-        { key: "r2", label: "Görsel depolama (Cloudflare R2)", ok: isR2Configured() },
+        ...(lastRun ? [{key:"cron_result",label:failed.length ? "Başarısız bakım görevleri · "+failed.join(", ") : "Son bakım çalışması", ok:lastRun.ok}] : []),
+        { key: "r2", ...storage },
+        { key: "media_cleanup", label: `Silme kuyruğunda bekleyen dosya sayısı ${pending.n}`, ok: pending.n === 0 },
         { key: "admins", label: "Önyükleme yöneticileri (ADMIN_EMAILS)", ok: env("ADMIN_EMAILS") },
       ],
       runtime: {
@@ -534,15 +540,17 @@ export const adminRunMaintenance = createServerFn({ method: "POST" })
     if (data.task === "expiry") {
       const { sweepExpiryReminders } = await import("../ops");
       const sent = await sweepExpiryReminders(true);
+      if (sent === false) throw new Error("Görev zaten çalışıyor.");
       detail = `${sent} ilan için süre hatırlatması gönderildi`;
     } else if (data.task === "retention") {
       const { sweepRetention } = await import("../retention");
-      await sweepRetention(true);
+      if (!await sweepRetention(true)) throw new Error("Temizlik zaten çalışıyor.");
       detail = "Hesap, sohbet ve eski güncelleme dosyası temizliği çalıştırıldı";
     } else {
       const { sweepMessageDigests } = await import("../message-digest");
       if (!mailConfigured) throw new Error("E-posta gönderimi ayarlı değil (SMTP).");
       const sent = await sweepMessageDigests(true);
+      if (sent === false) throw new Error("Görev zaten çalışıyor.");
       detail = `${sent} üyeye okunmamış mesaj e-postası gönderildi`;
     }
     await audit(sql, context.adminId, `system.${data.task}`, "system", data.task, detail);

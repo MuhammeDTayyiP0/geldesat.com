@@ -1,3 +1,4 @@
+import { accountPages } from "@/lib/account-pages";
 import { createFileRoute, Link, Outlet, useNavigate, useRouterState } from "@tanstack/react-router";
 import { errorText } from "@/lib/error-text";
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -55,7 +56,7 @@ function MessagesLayout() {
 
     async function load() {
       try {
-        const next = await listConversations();
+        const next = await accountPages<Conv>((before)=>listConversations({data:{paged:true,before}}));
         if (stop) return;
         setRows(next);
         setErr("");

@@ -80,13 +80,16 @@ const escapeLike = (text: string) => text.replace(/\\/g, "\\\\").replace(/%/g, "
 export async function searchListings(f: SearchFilters): Promise<{
   listings: ListingCard[];
   total: number;
+  countExact: boolean;
+  hasMore: boolean;
   page: number;
   pages: number;
 }> {
   const sql = await getSql();
-  const page = Math.min(Math.max(1, f.page ?? 1), 500);
+  const page = Math.max(1, f.page ?? 1);
   const limit = f.limit ?? 20;
   const offset = (page - 1) * limit;
+  if (!Number.isSafeInteger(offset + limit)) throw new Error("Sayfa numarası geçersiz.");
   const conds: string[] = [];
   const params: unknown[] = [];
   const add = (sqlFrag: string, value: unknown) => {
@@ -159,7 +162,7 @@ export async function searchListings(f: SearchFilters): Promise<{
   if (f.sellerType === "store") conds.push("l.store_id is not null");
   else if (f.sellerType === "owner") conds.push("l.store_id is null");
   if (f.priceDropped) {
-    conds.push("exists (select 1 from price_history ph where ph.listing_id = l.id and ph.price > l.price)");
+    conds.push("exists (select 1 from current_price_history ph where ph.listing_id = l.id and ph.price > l.price)");
   }
 
   const jsonNum = (keys: string | string[], op: string, value: number) => {
@@ -170,10 +173,10 @@ export async function searchListings(f: SearchFilters): Promise<{
     const parts = list.map((key) => `(case when l.attrs->>'${key}' ~ '^[0-9]+(\\.[0-9]+)?$' then (l.attrs->>'${key}')::numeric end ${op} $${n})`);
     conds.push(`(${parts.join(" or ")})`);
   };
-  if (f.minYear != null) jsonNum("Yıl", ">=", f.minYear);
-  if (f.maxYear != null) jsonNum("Yıl", "<=", f.maxYear);
-  if (f.minKm != null) jsonNum("KM", ">=", f.minKm);
-  if (f.maxKm != null) jsonNum("KM", "<=", f.maxKm);
+  if (f.minYear != null) jsonNum(["Yıl","Model Yılı"], ">=", f.minYear);
+  if (f.maxYear != null) jsonNum(["Yıl","Model Yılı"], "<=", f.maxYear);
+  if (f.minKm != null) jsonNum(["KM","Kilometre"], ">=", f.minKm);
+  if (f.maxKm != null) jsonNum(["KM","Kilometre"], "<=", f.maxKm);
   if (f.minM2 != null) jsonNum(["m²", "m² (Net)"], ">=", f.minM2);
   if (f.maxM2 != null) jsonNum(["m²", "m² (Net)"], "<=", f.maxM2);
 
@@ -194,7 +197,7 @@ export async function searchListings(f: SearchFilters): Promise<{
     }
   }
 
-  const where = conds.length ? `where ${conds.join(" and ")}` : "";
+  const baseCountParams = [...params];
   const hasGeo =
     typeof f.nearLat === "number" &&
     Number.isFinite(f.nearLat) &&
@@ -246,9 +249,9 @@ export async function searchListings(f: SearchFilters): Promise<{
                 : `(l.featured_until is not null and l.featured_until > now()) desc, l.created_at desc`;
 
   // Snapshot params before appending limit/offset so COUNT uses the right set
-  const countParams = [...params];
+  const countParams = hasGeo && !(f.maxDistanceKm && f.maxDistanceKm > 0) ? baseCountParams : [...params];
 
-  params.push(limit);
+  params.push(f.skipCount ? limit + 1 : limit);
   const lim = params.length;
   params.push(offset);
   const off = params.length;
@@ -279,11 +282,13 @@ export async function searchListings(f: SearchFilters): Promise<{
       params,
     ),
   ]);
-  const total = countRows[0]?.n ?? 0;
+  const total = countRows[0]?.n ?? (rows.length ? offset + rows.length : 0);
 
   return {
-    listings: rows.map(mapListing),
+    listings: rows.slice(0, limit).map(mapListing),
+    hasMore: offset + limit < total,
     total,
+    countExact: !f.skipCount,
     page,
     pages: Math.max(1, Math.ceil(total / limit)),
   };
@@ -426,9 +431,9 @@ const homeRails = cached(20_000, async () => {
        left join profiles p on p.user_id = l.user_id
        left join stores s on s.id = l.store_id
        where ${liveSql()}
-         and exists (select 1 from price_history ph where ph.listing_id = l.id and ph.price > l.price)
+         and exists (select 1 from current_price_history ph where ph.listing_id = l.id and ph.price > l.price)
        order by coalesce(
-         (select max(ph.recorded_at) from price_history ph where ph.listing_id = l.id),
+         (select max(ph.recorded_at) from current_price_history ph where ph.listing_id = l.id),
          l.created_at
        ) desc, l.created_at desc
        limit 8`,
@@ -682,7 +687,7 @@ export const getListing = createServerFn({ method: "POST" })
     const [tree, history, similarNarrow, seller, responseStats, reviewRows, attrDefs] = await Promise.all([
       getCategoryTree(),
       sql.query<{ price: string | number; recorded_at: string }>(
-        "select price, recorded_at from price_history where listing_id = $1 order by recorded_at asc limit 50",
+        "select price, recorded_at from current_price_history where listing_id = $1 order by recorded_at asc limit 50",
         [listing.id],
       ),
       similarOf(true),

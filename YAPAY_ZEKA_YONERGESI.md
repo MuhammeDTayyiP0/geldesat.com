@@ -127,7 +127,7 @@ npm run ota -- --message "Ne değişti, kısa Türkçe açıklama"
 |---|---|
 | `--channel preview` | Önce test cihazlarında denemek için |
 | `--rollout 10` | Değişikliği cihazların sadece %10'una göndermek için |
-| `--critical` | Acil hata düzeltmesi: uygulama indirir indirmez yeniden başlar |
+| `--critical` | Acil hata düzeltmesi: indirme tamamlanınca kullanıcıya şimdi yeniden başlatma veya erteleme seçeneği sunulur |
 | `--dry-run` | Paketlemeyi yüklemeden denemek için |
 
 - Yayın komutu kullanıcının bilgisayarındaki `GELDESAT_OTA_TOKEN` ile çalışır. Token'ı okuma, yazdırma, değiştirme.

@@ -37,7 +37,7 @@ export const Route = createFileRoute("/api/hesap/verilerim")({
                from listings where user_id=$1 order by created_at`),
           ]);
           const [priceHistory, favorites, recentlyViewed, conversations, messages] = await Promise.all([
-            q(`select h.listing_id, h.price, h.recorded_at from price_history h join listings l on l.id=h.listing_id
+            q(`select h.listing_id, h.price, h.currency, h.recorded_at from price_history h join listings l on l.id=h.listing_id
                where l.user_id=$1 order by h.recorded_at`),
             q(`select f.listing_id, l.title, f.created_at from favorites f left join listings l on l.id=f.listing_id where f.user_id=$1`),
             q(`select v.listing_id, l.title, v.viewed_at from listing_views v left join listings l on l.id=v.listing_id where v.user_id=$1 order by v.viewed_at desc`),

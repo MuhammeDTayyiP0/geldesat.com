@@ -9,8 +9,8 @@ import * as Updates from 'expo-updates';
  * new code runs from the next launch. This adds two things:
  * - a check when the app comes back to the foreground, so people who never
  *   close the app still get updates;
- * - "critical" updates (published with --critical) and rollbacks restart the
- *   app as soon as they are downloaded, instead of waiting for the next launch.
+ * - "critical" updates (published with --critical) and rollbacks offer a restart
+ *   after download. The user can defer it to avoid losing unsaved work.
  */
 
 const CHECK_EVERY_MS = 30 * 60_000;

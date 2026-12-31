@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext, useMemo, useRef, useState, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useMemo, useState } from "react";
 import { useQuery, useQueryClient, type QueryKey } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { adminCategoryTree, type AdminCategory } from "@/lib/server/admin/categories";
@@ -12,11 +12,7 @@ export function useRunner() {
   const [inFlight, setInFlight] = useState(0);
   const busy = inFlight > 0;
   const run = useCallback(
-    async <T,>(
-      fn: () => Promise<T>,
-      success?: string | ((r: T) => string),
-      invalidateKeys: QueryKey[] = [["admin"]],
-    ): Promise<T | undefined> => {
+    async <T>(fn: () => Promise<T>, success?: string | ((r: T) => string), invalidateKeys: QueryKey[] = [["admin"]]): Promise<T | undefined> => {
       setInFlight((c) => c + 1);
       try {
         const r = await fn();
@@ -131,38 +127,9 @@ export function useCategoryTree() {
 
 export type PickedCategory = { id: string; name: string; path: string } | null;
 
-type PickerOptions = { title: string; description?: string; excludeSubtreeOf?: string; allowRoot?: boolean; confirmLabel?: string };
+export type PickerOptions = { title: string; description?: string; excludeSubtreeOf?: string; allowRoot?: boolean; confirmLabel?: string };
 
-const PickerContext = createContext<((o: PickerOptions) => Promise<PickedCategory | "root" | undefined>) | null>(null);
-
-export function CategoryPickerProvider({ children, render }: { children: ReactNode; render: (props: { options: PickerOptions; resolve: (v: PickedCategory | "root" | undefined) => void }) => ReactNode }) {
-  const [state, setState] = useState<{ options: PickerOptions; resolve: (v: PickedCategory | "root" | undefined) => void } | null>(null);
-  const stateRef = useRef(state);
-  stateRef.current = state;
-  const pick = useCallback(
-    (options: PickerOptions) => {
-      stateRef.current?.resolve(undefined);
-      return new Promise<PickedCategory | "root" | undefined>((resolve) => {
-        setState({ options, resolve });
-      });
-    },
-    [],
-  );
-  return (
-    <PickerContext.Provider value={pick}>
-      {children}
-      {state
-        ? render({
-            options: state.options,
-            resolve: (v) => {
-              state.resolve(v);
-              setState(null);
-            },
-          })
-        : null}
-    </PickerContext.Provider>
-  );
-}
+export const PickerContext = createContext<((o: PickerOptions) => Promise<PickedCategory | "root" | undefined>) | null>(null);
 
 /** Opens the category picker; resolves to the chosen category, "root", or undefined when cancelled. */
 export function usePickCategory() {
@@ -173,41 +140,15 @@ export function usePickCategory() {
 
 /* ───────────────────────────── Detail sheets ───────────────────────────── */
 
-type SheetEntry = { type: "listing" | "user"; id: string };
+export type SheetEntry = { type: "listing" | "user"; id: string };
 
-const SheetContext = createContext<{
+export const SheetContext = createContext<{
   stack: SheetEntry[];
   openListing: (id: string) => void;
   openUser: (id: string) => void;
   back: () => void;
   close: () => void;
 } | null>(null);
-
-export function SheetProvider({ children }: { children: ReactNode }) {
-  const [stack, setStack] = useState<SheetEntry[]>([]);
-  const openListing = useCallback(
-    (id: string) =>
-      setStack((s) => {
-        const top = s[s.length - 1];
-        if (top?.type === "listing" && top.id === id) return s;
-        return [...s.slice(-4), { type: "listing" as const, id }];
-      }),
-    [],
-  );
-  const openUser = useCallback(
-    (id: string) =>
-      setStack((s) => {
-        const top = s[s.length - 1];
-        if (top?.type === "user" && top.id === id) return s;
-        return [...s.slice(-4), { type: "user" as const, id }];
-      }),
-    [],
-  );
-  const back = useCallback(() => setStack((s) => s.slice(0, -1)), []);
-  const close = useCallback(() => setStack([]), []);
-  const value = useMemo(() => ({ stack, openListing, openUser, back, close }), [stack, openListing, openUser, back, close]);
-  return <SheetContext.Provider value={value}>{children}</SheetContext.Provider>;
-}
 
 export function useSheets() {
   const ctx = useContext(SheetContext);
@@ -267,7 +208,10 @@ export function useListingActions() {
       } else if (action === "extend" || action === "feature") {
         const r = await prompt({
           title: action === "extend" ? "Yayın süresini uzat" : "Vitrine al",
-          body: action === "extend" ? `${many} için yayın süresine eklenecek gün sayısı.` : `${many} arama ve kategori sayfalarında en üstte gösterilir.`,
+          body:
+            action === "extend"
+              ? `${many} için yayın süresine eklenecek gün sayısı.`
+              : `${many} arama ve kategori sayfalarında en üstte gösterilir.`,
           label: "Gün",
           presets: action === "extend" ? ["7", "15", "30", "60", "90"] : ["3", "7", "14", "30"],
           defaultValue: action === "extend" ? "30" : "7",
