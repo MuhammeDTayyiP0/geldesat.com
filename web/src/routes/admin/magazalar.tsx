@@ -178,7 +178,7 @@ function StoresPage() {
                 <tbody>
                   {rows.map((s) => (
                     <tr key={s.id} className="hover:bg-elevated/50">
-                      <Td>
+                      <Td label="Mağaza">
                         <div className="flex items-center gap-3">
                           <span className="flex size-10 items-center justify-center rounded-lg bg-violet-500/10 text-violet">
                             <Store className="size-5" />
@@ -189,7 +189,7 @@ function StoresPage() {
                           </div>
                         </div>
                       </Td>
-                      <Td>
+                      <Td label="Sahibi">
                         <button type="button" onClick={() => openUser(s.user_id)} className="flex items-center gap-2 text-left hover:text-primary">
                           <Avatar name={s.owner_name} size={26} />
                           <span className="min-w-0">
@@ -199,16 +199,16 @@ function StoresPage() {
                         </button>
                         {s.owner_banned ? <Pill tone="danger">Sahibi askıda</Pill> : null}
                       </Td>
-                      <Td>
+                      <Td label="Paket">
                         <Pill tone={s.plan === "PREMIUM" ? "violet" : s.plan === "PRO" ? "primary" : "muted"}>{PLAN_LABEL[s.plan] ?? s.plan}</Pill>
                       </Td>
-                      <Td className="text-right tabular-nums">
+                      <Td label="İlan" className="text-right tabular-nums">
                         <span className="font-semibold">{n(s.active_count)}</span>
                         <span className="text-xs text-muted"> / {n(s.listing_count)}</span>
                       </Td>
-                      <Td className="text-xs text-muted">{s.city ?? "—"}</Td>
-                      <Td className="whitespace-nowrap text-xs text-muted">{dateOnly(s.created_at)}</Td>
-                      <Td>
+                      <Td label="İl" className="text-xs text-muted">{s.city ?? "—"}</Td>
+                      <Td label="Açılış" className="whitespace-nowrap text-xs text-muted">{dateOnly(s.created_at)}</Td>
+                      <Td label="İşlemler">
                         <Menu>
                           <MenuItem icon={Pencil} onSelect={() => setEditing(s)}>
                             Düzenle
@@ -368,7 +368,7 @@ function ApplicationsTab({
               const plan = plans[a.id] ?? "BASIC";
               return (
                 <tr key={a.id} className="hover:bg-elevated/50">
-                  <Td>
+                  <Td label="Talep">
                     <div className="flex flex-wrap items-center gap-1.5">
                       <p className="font-semibold">{a.name}</p>
                       {a.business_type ? (
@@ -377,7 +377,7 @@ function ApplicationsTab({
                     </div>
                     <p className="text-xs text-muted">{[a.sector, a.city, a.phone].filter(Boolean).join(" · ") || "—"}</p>
                   </Td>
-                  <Td>
+                  <Td label="Başvuran">
                     <button type="button" onClick={() => openUser(a.user_id)} className="flex items-center gap-2 text-left hover:text-primary">
                       <Avatar name={a.applicant_name} src={a.applicant_avatar} size={28} />
                       <span className="min-w-0">
@@ -391,7 +391,7 @@ function ApplicationsTab({
                       {a.existing_store_id ? <Pill tone="primary">Mağazası var</Pill> : null}
                     </div>
                   </Td>
-                  <Td className="max-w-xs text-xs">
+                  <Td label="Vergi / Not" className="max-w-xs text-xs">
                     {a.tax_no ? (
                       <p className="font-mono text-fg">
                         VN: {a.tax_no}
@@ -407,7 +407,7 @@ function ApplicationsTab({
                       <span className="text-subtle">—</span>
                     ) : null}
                   </Td>
-                  <Td>
+                  <Td label="Durum">
                     <Pill tone={st.tone} dot>
                       {st.label}
                     </Pill>
@@ -419,8 +419,8 @@ function ApplicationsTab({
                       </p>
                     ) : null}
                   </Td>
-                  <Td className="whitespace-nowrap text-xs text-muted">{dateOnly(a.created_at)}</Td>
-                  <Td className="text-right">
+                  <Td label="Tarih" className="whitespace-nowrap text-xs text-muted">{dateOnly(a.created_at)}</Td>
+                  <Td label="İşlem" className="text-right">
                     {a.status === "PENDING" ? (
                       <div className="inline-flex flex-wrap items-center justify-end gap-1.5">
                         <select

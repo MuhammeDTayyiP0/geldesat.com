@@ -77,19 +77,8 @@ export type SearchFilters = z.infer<typeof Filters> & {
 
 const escapeLike = (text: string) => text.replace(/\\/g, "\\\\").replace(/%/g, "\\%").replace(/_/g, "\\_");
 
-export async function searchListings(f: SearchFilters): Promise<{
-  listings: ListingCard[];
-  total: number;
-  countExact: boolean;
-  hasMore: boolean;
-  page: number;
-  pages: number;
-}> {
-  const sql = await getSql();
-  const page = Math.max(1, f.page ?? 1);
-  const limit = f.limit ?? 20;
-  const offset = (page - 1) * limit;
-  if (!Number.isSafeInteger(offset + limit)) throw new Error("Sayfa numarası geçersiz.");
+/** The map and list must match, including text, category descendants and radius. */
+async function listingConditions(f: SearchFilters) {
   const conds: string[] = [];
   const params: unknown[] = [];
   const add = (sqlFrag: string, value: unknown) => {
@@ -231,6 +220,23 @@ export async function searchListings(f: SearchFilters): Promise<{
       );
     }
   }
+  return { conds, params, hasGeo, baseCountParams, distanceSelect, distanceOrderExpr };
+}
+
+export async function searchListings(f: SearchFilters): Promise<{
+  listings: ListingCard[];
+  total: number;
+  countExact: boolean;
+  hasMore: boolean;
+  page: number;
+  pages: number;
+}> {
+  const sql = await getSql();
+  const page = Math.max(1, f.page ?? 1);
+  const limit = f.limit ?? 20;
+  const offset = (page - 1) * limit;
+  if (!Number.isSafeInteger(offset + limit)) throw new Error("Sayfa numarası geçersiz.");
+  const { conds, params, hasGeo, baseCountParams, distanceSelect, distanceOrderExpr } = await listingConditions(f);
   const finalWhere = conds.length ? `where ${conds.join(" and ")}` : "";
   const sort = f.sort ?? "date_desc";
   const order =
@@ -520,7 +526,7 @@ const loadMapCityCounts = cached(60_000, async () => {
 /** Live listings per city, for the map and the city list (cached 60s). */
 export const mapCityCounts = createServerFn({ method: "GET" }).handler(() => loadMapCityCounts());
 
-const BoundsInput = z.object({
+const BoundsInput = Filters.omit({ page: true, limit: true, skipCount: true, userId: true, storeId: true }).extend({
   north: z.number().min(-90).max(90),
   south: z.number().min(-90).max(90),
   east: z.number().min(-180).max(180),
@@ -561,18 +567,14 @@ export async function fetchMapListingsInBounds(
   f: MapBoundsFilter,
 ): Promise<ListingCard[]> {
   if (f.south > f.north || f.west > f.east) return [];
-  const conds: string[] = [liveSql()];
-  const params: unknown[] = [];
+  const { conds, params, distanceSelect } = await listingConditions(f);
 
   const citiesInBounds = Object.entries(CITY_COORDS)
     .filter(([, c]) => c.lat >= f.south && c.lat <= f.north && c.lng >= f.west && c.lng <= f.east)
     .map(([city]) => city);
 
   params.push(f.south, f.north, f.west, f.east);
-  const sIdx = 1;
-  const nIdx = 2;
-  const wIdx = 3;
-  const eIdx = 4;
+  const [sIdx, nIdx, wIdx, eIdx] = [params.length - 3, params.length - 2, params.length - 1, params.length];
 
   const coordCond = `(l.lat is not null and l.lng is not null and l.lat between $${sIdx} and $${nIdx} and l.lng between $${wIdx} and $${eIdx})`;
   if (citiesInBounds.length) {
@@ -582,31 +584,8 @@ export async function fetchMapListingsInBounds(
     conds.push(coordCond);
   }
 
-  if (f.category) {
-    const ids = await subtreeIds(f.category);
-    if (!ids.length) return [];
-    params.push(ids);
-    conds.push(`l.category_id = any($${params.length}::text[])`);
-  }
-  if (f.minPrice != null && f.minPrice >= 0) {
-    params.push(f.minPrice);
-    conds.push(`l.price >= $${params.length}`);
-  }
-  if (f.maxPrice != null && f.maxPrice > 0) {
-    params.push(f.maxPrice);
-    conds.push(`l.price <= $${params.length}`);
-  }
-  const qTrimmed = f.q?.trim().slice(0, 200);
-  if (qTrimmed) {
-    const words = foldTr(qTrimmed).split(/\s+/).filter(Boolean).slice(0, 8);
-    for (const word of words) {
-      params.push(`%${escapeLike(word)}%`);
-      conds.push(`l.search_text like $${params.length}`);
-    }
-  }
-
   const rows = await sql.query<Record<string, unknown>>(
-    `select ${listingSelect("", true)},
+    `select ${listingSelect(distanceSelect, true)},
             coalesce((select json_agg(b.kind) from boosts b where b.listing_id = l.id and b.ends_at > now()), '[]'::json) as boosts
      from listings l
      join categories c on c.id = l.category_id

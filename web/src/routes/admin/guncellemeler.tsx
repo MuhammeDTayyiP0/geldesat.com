@@ -193,7 +193,7 @@ function OtaPage() {
             <tbody>
               {q.data.updates.map((u) => (
                 <tr key={u.groupId} className="hover:bg-elevated/40">
-                  <Td>
+                  <Td label="Güncelleme">
                     <div className="flex flex-wrap items-center gap-1.5">
                       <span className="font-medium">{u.kind === "rollback" ? "Mağaza sürümüne dönüş" : u.message || "Açıklamasız güncelleme"}</span>
                       {live.has(u.groupId) ? <Pill tone="ok" dot>Yayında</Pill> : null}
@@ -205,12 +205,12 @@ function OtaPage() {
                       {u.createdBy ? ` · ${u.createdBy}` : ""}
                     </p>
                   </Td>
-                  <Td>
+                  <Td label="Sürüm">
                     <span className="font-mono text-xs">{u.runtimeVersion}</span>
                     <span className="ml-1.5 text-xs text-muted">{u.channel}</span>
                   </Td>
-                  <Td className="text-xs">{u.platforms.map((p) => PLATFORM_LABEL[p]).join(" · ")}</Td>
-                  <Td>
+                  <Td label="Platform" className="text-xs">{u.platforms.map((p) => PLATFORM_LABEL[p]).join(" · ")}</Td>
+                  <Td label="Yayılım">
                     {u.kind === "rollback" ? (
                       <Pill>Herkes</Pill>
                     ) : u.rollout >= 100 ? (
@@ -221,8 +221,8 @@ function OtaPage() {
                       <Pill tone="warn">%{u.rollout}</Pill>
                     )}
                   </Td>
-                  <Td className="text-xs tabular-nums text-muted">{u.kind === "rollback" ? "—" : bytes(u.bytes)}</Td>
-                  <Td className="text-xs tabular-nums">
+                  <Td label="Boyut" className="text-xs tabular-nums text-muted">{u.kind === "rollback" ? "—" : bytes(u.bytes)}</Td>
+                  <Td label="Hata raporu" className="text-xs tabular-nums">
                     {u.kind === "rollback" ? (
                       <span className="text-muted">—</span>
                     ) : u.errors ? (
@@ -242,7 +242,7 @@ function OtaPage() {
                       <span className="text-muted">Yok</span>
                     )}
                   </Td>
-                  <Td>
+                  <Td label="İşlemler">
                     {u.kind === "update" ? (
                       <Menu>
                         <MenuLabel>Yayılım</MenuLabel>

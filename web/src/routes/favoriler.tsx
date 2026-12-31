@@ -2,7 +2,6 @@ import { Heart } from "lucide-react";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useCallback, useEffect, useState } from "react";
 import { ErrorState } from "@/components/common/ErrorState";
-import { Badge } from "@/components/ui/badge";
 import { cn, isListingExpired, listingStatusLabel } from "@/lib/utils";
 import { myFavorites } from "@/lib/server/social";
 import { RedirectToSignIn } from "@/lib/auth/gates";
@@ -65,14 +64,10 @@ function Favs() {
             <div key={l.id} className={cn("relative", isListingLive(l) ? "" : "opacity-70")}>
               <ListingCard
                 listing={l}
+                statusLabel={isListingLive(l) ? undefined : listingStatusLabel(l.status, isListingExpired(l))}
                 initialFavorite
                 onFavoriteChange={(fav) => !fav && setRows((r) => r.filter((x) => x.id !== l.id))}
               />
-              {isListingLive(l) ? null : (
-                <span className="pointer-events-none absolute bottom-2 right-2 z-[2]">
-                  <Badge tone="warn">{listingStatusLabel(l.status, isListingExpired(l))}</Badge>
-                </span>
-              )}
             </div>
           ))}
         </div>

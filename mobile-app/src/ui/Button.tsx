@@ -87,7 +87,7 @@ export function Button({
       ) : (
         <View style={styles.row}>
           {Icon ? <Icon size={iconSize} color={p.fg} strokeWidth={2.2} /> : null}
-          <Text variant={size === 'sm' ? 'label' : 'bodyStrong'} style={{ color: p.fg }} numberOfLines={1}>
+          <Text variant={size === 'sm' ? 'label' : 'bodyStrong'} style={{ color: p.fg, flexShrink: 1, textAlign: 'center' }} numberOfLines={2}>
             {title}
           </Text>
           {IconRight ? <IconRight size={iconSize} color={p.fg} strokeWidth={2.2} /> : null}
@@ -145,6 +145,6 @@ export function IconButton({
 const styles = StyleSheet.create({
   base: { borderRadius: radius.md, alignItems: 'center', justifyContent: 'center' },
   block: { alignSelf: 'stretch' },
-  row: { flexDirection: 'row', alignItems: 'center', gap: space.sm },
+  row: { maxWidth: '100%', flexDirection: 'row', alignItems: 'center', gap: space.sm },
   icon: { alignItems: 'center', justifyContent: 'center' },
 });

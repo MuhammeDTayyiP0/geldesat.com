@@ -1,5 +1,5 @@
 import { useMemo } from 'react';
-import { Pressable, ScrollView, StyleSheet, View } from 'react-native';
+import { Pressable, ScrollView, StyleSheet, useWindowDimensions, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
 import { useQuery } from '@tanstack/react-query';
@@ -32,6 +32,11 @@ type SpecRow = {
 
 export default function CompareScreen() {
   const { c } = useTheme();
+  const { width, fontScale } = useWindowDimensions();
+  const labelWidth = width < 500 ? 88 : 116;
+  const columnWidth = Math.min(230, Math.max(104, Math.floor((width - 18 - labelWidth) / 2)));
+  const rowHeight = Math.max(54, Math.ceil(44 * fontScale));
+  const headerHeight = 112 + Math.ceil(112 * Math.max(1, fontScale));
   const insets = useSafeAreaInsets();
   const router = useRouter();
   const compareOn = useFlag('ilan_karsilastirma');
@@ -163,8 +168,8 @@ export default function CompareScreen() {
         <ScrollView contentContainerStyle={[styles.vertical, { paddingBottom: insets.bottom + space.xxxl }]}>
           <View style={[styles.frame, { borderColor: c.border, backgroundColor: c.surface }]}>
             {/* Sticky left label column */}
-            <View style={[styles.stickyCol, { borderRightColor: c.border, backgroundColor: c.surface }]}>
-              <View style={[styles.stickyHeader, { borderBottomColor: c.border, backgroundColor: c.elevated }]}>
+            <View style={[styles.stickyCol, { width: labelWidth }, { borderRightColor: c.border, backgroundColor: c.surface }]}>
+              <View style={[styles.stickyHeader, { height: headerHeight }, { borderBottomColor: c.border, backgroundColor: c.elevated }]}>
                 <Scale size={18} color={c.primary} />
                 <Text variant="label" tone="muted" center>
                   İlanlar ({columns.length})
@@ -174,7 +179,7 @@ export default function CompareScreen() {
                 <View
                   key={row.key}
                   style={[
-                    styles.stickyRowCell,
+                    styles.stickyRowCell, { height: rowHeight },
                     { borderTopColor: c.border },
                     idx % 2 === 0 && { backgroundColor: c.elevated },
                   ]}
@@ -188,9 +193,9 @@ export default function CompareScreen() {
             </View>
 
             {/* Horizontally scrollable value columns */}
-            <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.flex}>
+            <ScrollView horizontal showsHorizontalScrollIndicator snapToInterval={columnWidth} decelerationRate="fast" style={styles.flex}>
               <View>
-                <View style={[styles.cardsRow, { borderBottomColor: c.border }]}>
+                <View style={[styles.cardsRow, { height: headerHeight }, { borderBottomColor: c.border }]}>
                   {columns.map(({ saved, live }, colIdx) => {
                     const thumb = mediaUrl((live?.images[0] ?? saved.image) || undefined, 480);
                     const title = live?.title ?? saved.title;
@@ -199,7 +204,7 @@ export default function CompareScreen() {
                       <View
                         key={saved.id}
                         style={[
-                          styles.colCard,
+                          styles.colCard, { height: headerHeight, width: columnWidth },
                           colIdx > 0 && { borderLeftColor: c.border, borderLeftWidth: hairline },
                         ]}
                       >
@@ -215,7 +220,7 @@ export default function CompareScreen() {
                             )}
                           </View>
                           <View style={styles.cardInfo}>
-                            <Text variant="bodyStrong" tone="primary" numberOfLines={1}>
+                            <Text variant="bodyStrong" tone="primary" numberOfLines={2} adjustsFontSizeToFit minimumFontScale={0.8}>
                               {price}
                             </Text>
                             <Text variant="caption" numberOfLines={2}>
@@ -240,7 +245,7 @@ export default function CompareScreen() {
                   <View
                     key={row.key}
                     style={[
-                      styles.valuesRow,
+                      styles.valuesRow, { height: rowHeight },
                       { borderTopColor: c.border },
                       idx % 2 === 0 && { backgroundColor: c.elevated },
                     ]}
@@ -249,7 +254,7 @@ export default function CompareScreen() {
                       <View
                         key={colIdx}
                         style={[
-                          styles.valueCell,
+                          styles.valueCell, { height: rowHeight, width: columnWidth },
                           colIdx > 0 && { borderLeftColor: c.border, borderLeftWidth: hairline },
                         ]}
                       >
@@ -273,14 +278,9 @@ export default function CompareScreen() {
   );
 }
 
-const COL_WIDTH = 164;
-const LABEL_WIDTH = 116;
-const HEADER_HEIGHT = 212;
-const ROW_HEIGHT = 48;
-
 const styles = StyleSheet.create({
   flex: { flex: 1 },
-  vertical: { padding: space.lg },
+  vertical: { padding: space.sm },
   frame: {
     flexDirection: 'row',
     borderRadius: radius.lg,
@@ -288,11 +288,9 @@ const styles = StyleSheet.create({
     overflow: 'hidden',
   },
   stickyCol: {
-    width: LABEL_WIDTH,
     borderRightWidth: hairline,
   },
   stickyHeader: {
-    height: HEADER_HEIGHT,
     padding: space.md,
     alignItems: 'center',
     justifyContent: 'center',
@@ -300,8 +298,7 @@ const styles = StyleSheet.create({
     borderBottomWidth: hairline,
   },
   stickyRowCell: {
-    height: ROW_HEIGHT,
-    paddingHorizontal: space.md,
+    paddingHorizontal: space.xs,
     flexDirection: 'row',
     alignItems: 'center',
     gap: space.xs,
@@ -315,26 +312,20 @@ const styles = StyleSheet.create({
   },
   cardsRow: {
     flexDirection: 'row',
-    height: HEADER_HEIGHT,
     borderBottomWidth: hairline,
   },
   colCard: {
-    width: COL_WIDTH,
-    height: HEADER_HEIGHT,
   },
   cardPress: { flex: 1 },
-  thumb: { width: '100%', height: 118, alignItems: 'center', justifyContent: 'center' },
+  thumb: { width: '100%', height: 108, alignItems: 'center', justifyContent: 'center' },
   cardInfo: { padding: space.sm, gap: 4 },
   removeBtn: { position: 'absolute', top: space.xs, right: space.xs },
   valuesRow: {
     flexDirection: 'row',
-    height: ROW_HEIGHT,
     borderTopWidth: hairline,
   },
   valueCell: {
-    width: COL_WIDTH,
-    height: ROW_HEIGHT,
-    paddingHorizontal: space.md,
+    paddingHorizontal: space.xs,
     justifyContent: 'center',
   },
 });

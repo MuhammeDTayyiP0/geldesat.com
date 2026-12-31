@@ -1,8 +1,10 @@
 import { useCallback, type ReactElement, type Ref } from 'react';
-import { ActivityIndicator, RefreshControl, StyleSheet, View } from 'react-native';
+import { ActivityIndicator, useWindowDimensions, RefreshControl, StyleSheet, View } from 'react-native';
 import { FlashList, type FlashListRef } from '@shopify/flash-list';
 import { useRouter } from 'expo-router';
 import type { Listing } from '@/api/types';
+import { useFlag } from '@/lib/flags';
+import { useCompareList } from '@/lib/compare';
 import { useSession } from '@/auth/session';
 import { Button, Skeleton, Text, space, useTheme } from '@/ui';
 import { isListingExpired, isListingLive, listingStatusLabel } from '@/lib/format';
@@ -50,20 +52,26 @@ export function ListingGrid({
   const toggleFavorite = useToggleFavorite();
   const session = useSession();
   const me = session.status === 'signedIn' ? session.user.id : null;
+  const compareOn = useFlag('ilan_karsilastirma');
+  const compareItems = useCompareList();
+  const compareInset = compareOn && compareItems.length > 0 ? 80 : 0;
   const grid = layout === 'grid';
+  const { width, fontScale } = useWindowDimensions();
+  const available = width / Math.max(fontScale, 1);
+  const columns = !grid ? 1 : available >= 1180 ? 5 : available >= 900 ? 4 : available >= 640 ? 3 : available < 300 ? 1 : 2;
   const open = useCallback((item: { id: string }) => router.push({ pathname: '/ilan/[id]', params: { id: item.id } }), [router]);
   const favorite = useCallback((item: { id: string }) => toggleFavorite(item as Listing), [toggleFavorite]);
 
   return (
     <FlashList
       ref={listRef}
-      key={layout}
+      key={`${layout}-${columns}`}
       data={listings}
-      numColumns={grid ? 2 : 1}
+      numColumns={columns}
       keyExtractor={(item) => item.id}
-      contentContainerStyle={{ paddingHorizontal: space.md, paddingBottom: space.xxl + bottomInset }}
+      contentContainerStyle={{ paddingHorizontal: space.md, paddingBottom: space.xxl + bottomInset + compareInset }}
       ListHeaderComponent={header}
-      ListEmptyComponent={loading ? <GridSkeleton grid={grid} /> : empty}
+      ListEmptyComponent={loading ? <GridSkeleton columns={columns} grid={grid} /> : empty}
       onEndReached={onEndReached}
       onEndReachedThreshold={0.6}
       keyboardDismissMode="on-drag"
@@ -102,11 +110,11 @@ export function ListingGrid({
   );
 }
 
-export function GridSkeleton({ grid = true, count = 6 }: { grid?: boolean; count?: number }) {
+export function GridSkeleton({ grid = true, count = 6, columns = 2 }: { columns?: number; grid?: boolean; count?: number }) {
   return (
     <View style={grid ? styles.skeletonGrid : styles.skeletonList}>
       {Array.from({ length: count }, (_, i) => (
-        <View key={i} style={grid ? styles.skeletonCard : styles.skeletonRow}>
+        <View key={i} style={grid ? [styles.skeletonCard, {width: `${100 / columns}%`}] : styles.skeletonRow}>
           <Skeleton height={grid ? 120 : 96} width={grid ? '100%' : 120} rounded={12} />
           <View style={styles.skeletonText}>
             <Skeleton width="55%" height={15} />

@@ -150,7 +150,7 @@ function ReviewsPage() {
             <tbody>
               {rows.map((r) => (
                 <tr key={r.id} className={selected.has(r.id) ? "bg-primary/5" : "hover:bg-elevated/50"}>
-                  <Td>
+                  <Td label="Seç">
                     <Checkbox
                       label="Seç"
                       checked={selected.has(r.id)}
@@ -164,10 +164,10 @@ function ReviewsPage() {
                       }
                     />
                   </Td>
-                  <Td>
+                  <Td label="Puan">
                     <Stars value={r.rating} />
                   </Td>
-                  <Td className="max-w-[420px]">
+                  <Td label="Yorum" className="max-w-[420px]">
                     {r.comment ? (
                       <button
                         type="button"
@@ -200,7 +200,7 @@ function ReviewsPage() {
                       )
                     ) : null}
                   </Td>
-                  <Td>
+                  <Td label="Satıcı">
                     {r.seller_deleted ? (
                       <span className="text-sm text-subtle">{r.seller_name}</span>
                     ) : (
@@ -209,7 +209,7 @@ function ReviewsPage() {
                       </button>
                     )}
                   </Td>
-                  <Td>
+                  <Td label="Yazan">
                     {r.reviewer_deleted ? (
                       <span className="text-sm text-subtle">{r.reviewer_name}</span>
                     ) : (
@@ -218,10 +218,10 @@ function ReviewsPage() {
                       </button>
                     )}
                   </Td>
-                  <Td className="whitespace-nowrap text-xs text-muted" >
+                  <Td label="Tarih" className="whitespace-nowrap text-xs text-muted" >
                     <span title={dateTime(r.created_at)}>{relative(r.created_at)}</span>
                   </Td>
-                  <Td>
+                  <Td label="İşlemler">
                     <button type="button" onClick={() => void remove([r.id])} className="rounded-lg p-1.5 text-muted hover:bg-danger-solid/10 hover:text-danger" aria-label="Sil">
                       <Trash2 className="size-4" />
                     </button>

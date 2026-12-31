@@ -63,11 +63,11 @@ function AccountHub() {
         ) : (
           <>
             <div className="flex flex-wrap items-center gap-4">
-              <Link to="/satici/$id" params={{ id: me.userId }} className="group flex min-w-0 flex-1 items-center gap-4">
+              <Link to="/satici/$id" params={{ id: me.userId }} className="group flex w-full min-w-0 items-center gap-4 sm:w-auto sm:flex-1">
                 <UserAvatar src={p?.avatar_url ?? user.profileImageUrl} name={name} className="size-16 text-2xl" />
                 <span className="min-w-0 flex-1">
                   <span className="flex flex-wrap items-center gap-2">
-                    <span className="truncate text-lg font-semibold">{name}</span>
+                    <span className="break-words text-xl font-bold [overflow-wrap:anywhere]">{name}</span>
                     <Badge tone={me.profile?.account_type === "CORPORATE" ? "primary" : "muted"}>
                       {me.profile?.account_type === "CORPORATE" ? "Kurumsal" : "Bireysel"}
                     </Badge>
@@ -78,7 +78,7 @@ function AccountHub() {
                   </span>
                 </span>
               </Link>
-              <Link to="/ayarlar/profil" className={buttonVariants({ variant: "outline", size: "sm", className: "shrink-0 gap-1.5" })}>
+              <Link to="/ayarlar/profil" className={buttonVariants({ variant: "outline", size: "sm", className: "w-full sm:w-auto shrink-0 gap-1.5" })}>
                 <Pencil className="size-3.5" /> Düzenle
               </Link>
             </div>

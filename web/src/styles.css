@@ -25,18 +25,18 @@
   --font-sans: "IBM Plex Sans Variable", "IBM Plex Sans", "Segoe UI", system-ui, sans-serif;
   --font-display: "IBM Plex Sans Variable", "IBM Plex Sans", "Segoe UI", system-ui, sans-serif;
 
-  --color-bg: #f3f5f8;
+  --color-bg: #f5f7fb;
   --color-fg: #12151c;
   --color-muted: #5a6270;
-  --color-subtle: #667085;
+  --color-subtle: #5f6879;
   --color-surface: #ffffff;
   --color-elevated: #eef1f5;
-  --color-border: #d8dee6;
-  --color-primary: #1a4fd8;
+  --color-border: #dce2eb;
+  --color-primary: #164fd6;
   --color-primary-fg: #f7f8fc;
   /* Fills that carry text. In dark mode --color-primary and friends are lightened
      to read as text on dark surfaces, which makes them too light behind white. */
-  --color-primary-solid: #1a4fd8;
+  --color-primary-solid: #164fd6;
   --color-danger-solid: #b42318;
   --color-ok-solid: #1f7a4d;
   --color-urgent-solid: #d92d20;
@@ -46,7 +46,7 @@
   --color-brand: #0a2342;
   --color-danger: #b42318;
   --color-ok: #1f7a4d;
-  --color-warn: #9a6700;
+  --color-warn: #875800;
   /* "ACİL" badge fill, as in the app. */
   --color-urgent: #d92d20;
 
@@ -72,11 +72,11 @@
   --color-bg: #0b0e13;
   --color-fg: #eef1f6;
   --color-muted: #a3abb8;
-  --color-subtle: #7a8392;
+  --color-subtle: #929eaf;
   --color-surface: #141922;
   --color-elevated: #1b212c;
   --color-border: #262e3b;
-  --color-primary: #4f7cff;
+  --color-primary: #759bff;
   --color-primary-fg: #ffffff;
   --color-primary-solid: #3565ea;
   --color-danger-solid: #b42318;
@@ -99,11 +99,11 @@
     --color-bg: #0b0e13;
     --color-fg: #eef1f6;
     --color-muted: #a3abb8;
-    --color-subtle: #7a8392;
+    --color-subtle: #929eaf;
     --color-surface: #141922;
     --color-elevated: #1b212c;
     --color-border: #262e3b;
-    --color-primary: #4f7cff;
+    --color-primary: #759bff;
     --color-primary-fg: #ffffff;
     --color-primary-solid: #3565ea;
     --color-danger-solid: #b42318;
@@ -167,6 +167,8 @@ html {
   *,
   *::before,
   *::after {
+    animation-iteration-count: 1 !important;
+    scroll-behavior: auto !important;
     animation-duration: 0.01ms !important;
     transition-duration: 0.01ms !important;
   }
@@ -359,8 +361,8 @@ html {
 
 /* Top Progress Bar Glow */
 .top-progress-bar-glow {
-  box-shadow: 0 0 10px #1a4fd8, 0 0 4px #3b82f6;
-  background: linear-gradient(90deg, #1a4fd8 0%, #3b82f6 50%, #60a5fa 100%);
+  box-shadow: 0 0 10px #164fd6, 0 0 4px #3b82f6;
+  background: linear-gradient(90deg, #164fd6 0%, #3b82f6 50%, #60a5fa 100%);
 }
 
 /* Premium Skeleton Shimmer Wave */
@@ -395,4 +397,58 @@ html.mobile-nav-lock body {
 }
 .no-scrollbar::-webkit-scrollbar {
   display: none;
+}
+
+
+/* Same keyboard cue across links, icon controls and the account menu. */
+@layer base {
+  :where(button, a, summary, [role="button"]):focus-visible {
+    outline: 3px solid var(--color-primary);
+    outline-offset: 3px;
+  }
+  :where(button, a, input, select, textarea, [tabindex]) {
+    scroll-margin-block: 11rem 8rem;
+  }
+}
+
+/* One record per card on phones. Keep the select-all checkbox reachable. */
+@media (max-width: 767px) {
+  .admin-records, .admin-records tbody, .admin-records tr { display: block; width: 100%; }
+  .admin-records thead { display: block; }
+  .admin-records th { display: none; }
+  .admin-records th:has(input[type=checkbox]) {
+    display: flex; width: 100%; align-items: center; gap: 12px; min-height: 44px;
+  }
+  .admin-records th:has(input[type=checkbox])::after { content: "Tümünü seç"; }
+  .admin-records tbody { padding: 0.625rem; background: var(--color-bg); }
+  .admin-records tbody tr {
+    border: 1px solid var(--color-border); border-radius: var(--radius-lg);
+    background: var(--color-surface); overflow: hidden;
+  }
+  .admin-records tbody tr + tr { margin-top: 0.625rem; }
+  .admin-records td[data-label] {
+    display: grid; grid-template-columns: minmax(0, 1fr); gap: 4px; text-align: left;
+    white-space: normal; width: auto; max-width: none; overflow-wrap: anywhere;
+    padding: 9px 14px 9px 35%; position: relative; min-height: 42px;
+  }
+  .admin-records td > * { min-width: 0; max-width: 100%; flex-wrap: wrap; }
+  .admin-records td[data-label]::before {
+    content: attr(data-label); position: absolute; left: 14px; top: 10px;
+    width: 29%; font-weight: 500; font-size: 12px; color: var(--color-muted);
+  }
+  .admin-records td:last-child { border-bottom: 0; }
+  .admin-records td[colspan] { display: block; width: 100%; overflow-x: auto; }
+}
+
+
+@media (max-width: 639px) {
+  .compare-table { width: max-content; table-layout: fixed; min-width: 100%; }
+  .compare-table :is(td,th) {
+    width: max(108px, calc((100vw - 126px) / 2));
+    max-width: max(108px, calc((100vw - 126px) / 2));
+    padding: 10px 6px;
+    font-size: 13px;
+    overflow-wrap: anywhere;
+  }
+  .compare-table th:first-child { width: 90px; max-width: 90px; font-size: 12px; }
 }

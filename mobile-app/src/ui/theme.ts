@@ -3,17 +3,17 @@ import { useThemePref } from '@/lib/themePref';
 
 /** Brand palette, same tokens as the website (web/src/styles.css). */
 const light = {
-  bg: '#f3f5f8',
+  bg: '#f5f7fb',
   surface: '#ffffff',
   elevated: '#eef1f5',
-  border: '#d8dee6',
+  border: '#dce2eb',
   borderStrong: '#c3cbd6',
   fg: '#12151c',
   muted: '#5a6270',
-  subtle: '#667085',
-  primary: '#1a4fd8',
+  subtle: '#5f6879',
+  primary: '#164fd6',
   /** Fill behind white text or icons (buttons, badges). */
-  primarySolid: '#1a4fd8',
+  primarySolid: '#164fd6',
   primaryPressed: '#1541b5',
   primarySoft: '#e8eefc',
   onPrimary: '#f7f8fc',
@@ -25,12 +25,14 @@ const light = {
   ok: '#1f7a4d',
   okSolid: '#1f7a4d',
   okSoft: '#e6f4ec',
-  warn: '#9a6700',
+  warn: '#875800',
   warnSoft: '#fdf3d8',
   urgent: '#d92d20',
   urgentSolid: '#d92d20',
   overlay: 'rgba(13,17,23,0.45)',
-  bubbleMine: '#1a4fd8',
+  photoOverlay: 'rgba(6,18,39,0.68)',
+  photoText: '#ffffff',
+  bubbleMine: '#164fd6',
   bubbleMineText: '#ffffff',
   bubbleOther: '#ffffff',
   skeleton: '#e4e8ee',
@@ -46,8 +48,8 @@ const dark: Colors = {
   borderStrong: '#344052',
   fg: '#eef1f6',
   muted: '#a3abb8',
-  subtle: '#7a8392',
-  primary: '#4f7cff',
+  subtle: '#929eaf',
+  primary: '#759bff',
   // White on the bright primary is 3.7:1; the solid fill keeps buttons readable.
   primarySolid: '#3565ea',
   primaryPressed: '#2b55c9',
@@ -66,6 +68,8 @@ const dark: Colors = {
   urgent: '#f97066',
   urgentSolid: '#d92d20',
   overlay: 'rgba(0,0,0,0.6)',
+  photoOverlay: light.photoOverlay,
+  photoText: light.photoText,
   bubbleMine: '#3d68e6',
   bubbleMineText: '#ffffff',
   bubbleOther: '#1b212c',
@@ -76,7 +80,7 @@ export const space = { xxs: 2, xs: 4, sm: 8, md: 12, lg: 16, xl: 20, xxl: 24, xx
 export const radius = { sm: 6, md: 10, lg: 14, xl: 20, pill: 999 } as const;
 
 export const font = {
-  xs: 11,
+  xs: 12,
   sm: 13,
   md: 15,
   lg: 17,

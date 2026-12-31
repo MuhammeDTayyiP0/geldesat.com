@@ -278,6 +278,7 @@ function PostForm({ editId, copyFrom, owner }: { editId?: string; copyFrom?: str
   const [picker, setPicker] = useState<'city' | 'district' | 'neighborhood' | null>(null);
   const [mapPickerOpen, setMapPickerOpen] = useState(false);
   const [gpsLocating, setGpsLocating] = useState(false);
+  const [showSteps, setShowSteps] = useState(false);
   const [stickyLetters, setStickyLetters] = useState<string[]>([]);
   const jumpToLetterRef = useRef<((letter: string) => void) | null>(null);
   /** Photos just picked, shown full screen before anything uploads. */
@@ -341,7 +342,7 @@ function PostForm({ editId, copyFrom, owner }: { editId?: string; copyFrom?: str
   if (step === 'attributes' && !showAttributes) {
     setStep('location');
   }
-  const quality = useMemo(() => computeListingQuality(draft, attributes), [draft, attributes]);
+  const quality = useMemo(() => computeListingQuality(step, draft, attributes), [step, draft, attributes]);
 
   const setStepAndTrack = useCallback(
     (nextStep: StepKey) => {
@@ -876,16 +877,16 @@ function PostForm({ editId, copyFrom, owner }: { editId?: string; copyFrom?: str
         }
       />
       <View style={[styles.progressWrap, { backgroundColor: c.surface, borderBottomColor: c.border }]}>
-        <View style={styles.progressText}>
+        <Pressable style={styles.progressText} accessibilityRole="button" accessibilityState={{expanded: showSteps}} onPress={() => setShowSteps((open) => !open)}>
           <Text variant="label">{STEP_TITLES[step]}</Text>
           <Text variant="caption" tone="subtle">
-            Adım {stepIndex + 1} / {steps.length}
+            {stepIndex + 1} / {steps.length} · {showSteps ? 'Gizle' : 'Adımlar'}
           </Text>
-        </View>
+        </Pressable>
         <View style={[styles.track, { backgroundColor: c.elevated }]}>
           <View style={[styles.bar, { backgroundColor: c.primary, width: `${((stepIndex + 1) / steps.length) * 100}%` }]} />
         </View>
-        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.stepPills}>
+        {showSteps && <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.stepPills}>
           {steps.map((s, i) => {
             const done = i < stepIndex;
             const current = s === step;
@@ -895,7 +896,7 @@ function PostForm({ editId, copyFrom, owner }: { editId?: string; copyFrom?: str
                 key={s}
                 accessibilityRole="button"
                 disabled={!canPick || busy}
-                onPress={() => canPick && !busy && goTo(s)}
+                onPress={() => { if (canPick && !busy) { setShowSteps(false); goTo(s); } }}
                 style={[
                   styles.stepPill,
                   current
@@ -918,7 +919,7 @@ function PostForm({ editId, copyFrom, owner }: { editId?: string; copyFrom?: str
               </Pressable>
             );
           })}
-        </ScrollView>
+        </ScrollView>}
       </View>
 
       {step === 'category' && stickyLetters.length > 0 ? (
@@ -1992,7 +1993,7 @@ function PreviewRow({ label, value, onEdit }: { label: string; value: string; on
   );
 }
 
-function computeListingQuality(draft: Draft, attributes: AttrDef[]): { score: number; tip: string | null } {
+function computeListingQuality(step: StepKey, draft: Draft, attributes: AttrDef[]): { score: number; tip: string | null } {
   const titleLen = draft.title.trim().length;
   const descLen = draft.description.trim().length;
   const photoCount = draft.photos.filter((p) => p.status === 'done' || p.localUri).length;
@@ -2008,7 +2009,11 @@ function computeListingQuality(draft: Draft, attributes: AttrDef[]): { score: nu
   const score = Math.min(100, titlePts + descPts + photoPts + attrPts + locPts);
 
   let tip: string | null = null;
-  if (photoCount < 3) tip = 'En az 3 net fotoğraf eklemek etkileşimi artırır.';
+  if (step === 'details' && titleLen < 20) tip = 'Başlığa marka, model veya ayırt edici bir özellik ekleyin.';
+  else if (step === 'details' && descLen < 80) tip = 'Ürünün durumunu ve varsa kusurlarını açıklayın.';
+  else if (step === 'location' && !draft.neighborhood) tip = 'Mahalle seçerseniz alıcılar konumu daha kolay bulur.';
+  else if (step === 'attributes' && filledAttrs < attributes.length) tip = 'Filtrelerde görünmek için kalan özellikleri doldurun.';
+  else if (photoCount < 3) tip = 'En az 3 net fotoğraf eklemek etkileşimi artırır.';
   else if (descLen < 80) tip = 'Açıklamayı biraz daha detaylandırın.';
   else if (titleLen < 20) tip = 'Başlıkta marka, model veya önemli özellikleri belirtin.';
   else if (attributes.length > 0 && filledAttrs < attributes.length) tip = 'Kalan özellikleri doldurarak aramalarda öne çıkın.';
@@ -2023,25 +2028,11 @@ function QualityScoreCard({ score, tip }: { score: number; tip: string | null })
   const color = tone === 'ok' ? c.ok : tone === 'primary' ? c.primary : c.warn;
   return (
     <Card style={styles.qualityCard}>
-      <View style={styles.qualityHead}>
+      <View style={styles.qualityHead} accessibilityLabel={`İlan kalitesi 100 üzerinden ${score}. ${tip ?? ''}`}>
         <Sparkles size={16} color={color} />
-        <Text variant="label" style={styles.flex}>
-          İlan Kalite Puanı
-        </Text>
-        <Badge label={`${score} / 100`} tone={tone} />
+        <Badge label={`${score}/100`} tone={tone} />
+        <Text variant="caption" tone="muted" style={styles.flex}>{tip || 'İlanınız önemli bilgileri içeriyor.'}</Text>
       </View>
-      <View style={[styles.qualityTrack, { backgroundColor: c.elevated }]}>
-        <View style={[styles.qualityBar, { backgroundColor: color, width: `${score}%` }]} />
-      </View>
-      {tip ? (
-        <Text variant="caption" tone="muted">
-          İpucu: {tip}
-        </Text>
-      ) : (
-        <Text variant="caption" tone="ok">
-          Harika! İlanınız tüm önemli bilgileri içeriyor.
-        </Text>
-      )}
     </Card>
   );
 }
@@ -2068,7 +2059,7 @@ const styles = StyleSheet.create({
   top: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: space.xs, paddingBottom: space.xs },
   topSpacer: { width: 40 },
   progressWrap: { paddingHorizontal: space.lg, paddingBottom: space.md, gap: space.sm, borderBottomWidth: hairline },
-  progressText: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
+  progressText: { minHeight: 38, flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
   track: { height: 4, borderRadius: 2, overflow: 'hidden' },
   bar: { height: 4, borderRadius: 2 },
   stepPills: { gap: 6, paddingTop: 2 },
@@ -2089,8 +2080,6 @@ const styles = StyleSheet.create({
   rejectHead: { flexDirection: 'row', alignItems: 'center', gap: space.xs },
   qualityCard: { gap: space.sm, padding: space.md },
   qualityHead: { flexDirection: 'row', alignItems: 'center', gap: space.xs },
-  qualityTrack: { height: 6, borderRadius: 3, overflow: 'hidden' },
-  qualityBar: { height: 6, borderRadius: 3 },
   stickyLetterWrap: { paddingHorizontal: space.lg, paddingVertical: space.xs, borderBottomWidth: hairline },
   priceRow: { flexDirection: 'row', alignItems: 'flex-start', gap: space.sm },
   priceHintBox: { flexDirection: 'row', alignItems: 'center', gap: space.xs, paddingHorizontal: space.md, paddingVertical: space.sm, borderRadius: radius.md },

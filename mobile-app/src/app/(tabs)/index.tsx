@@ -10,6 +10,7 @@ import { catalog, listings as listingsApi } from '@/api/endpoints';
 import { keys, queryClient, useConfig, useCounts, useRoots } from '@/api/queries';
 import { useSession } from '@/auth/session';
 import { categoryIcon } from '@/features/catalog/categoryIcon';
+import { Showcase } from '@/features/listing/Showcase';
 import { ListingGrid } from '@/features/listing/ListingGrid';
 import { ListingRail } from '@/features/listing/ListingRail';
 import { useNearbyCity } from '@/features/location/nearby';
@@ -28,6 +29,7 @@ export default function DiscoverScreen() {
   const insets = useSafeAreaInsets();
   const router = useRouter();
   const session = useSession();
+  const discovery = useFlag('kesif_v2');
   const fiyatDusenler = useFlag('fiyat_dususu_vitrini');
   const { data: counts } = useCounts();
   const { data: config } = useConfig();
@@ -107,7 +109,7 @@ export default function DiscoverScreen() {
     >
       <Search size={20} color={c.subtle} />
       <Text tone="subtle" style={styles.flex}>
-        Marka, model, ürün veya ilan no
+        Marka, model veya ilan no
       </Text>
     </Pressable>
   );
@@ -118,7 +120,10 @@ export default function DiscoverScreen() {
     hero: (
       <View key="hero" style={styles.heroBlock}>
         <View style={styles.hero}>
-          <Text variant="title">Ne arıyorsunuz?</Text>
+          <View style={styles.headRow}>
+            <Text variant="title" style={{ flexGrow: 1 }}>Ne arıyorsunuz?</Text>
+            {discovery && <Button title={nearby.city || 'Tüm Türkiye'} icon={MapPin} variant="soft" size="sm" onPress={() => setCityPicker(true)} />}
+          </View>
           <Text tone="muted">{showStats ? statsLine : 'Türkiye’nin ücretsiz ilan platformu'}</Text>
         </View>
         {searchBox}
@@ -140,40 +145,22 @@ export default function DiscoverScreen() {
           loading={homeRails.isLoading}
           onSeeAll={() => router.push({ pathname: '/sonuclar', params: { urgent: '1', title: 'Acil satılık' } })}
         />
-        <ListingRail
+        {discovery && homeRails.data?.featured.some((l) => l.images.length) ?
+          <Showcase items={homeRails.data.featured} /> : <ListingRail
           title="Vitrin"
           items={homeRails.data?.featured}
           loading={homeRails.isLoading}
           onSeeAll={() => router.push({ pathname: '/sonuclar', params: { featured: '1', title: 'Vitrin ilanları' } })}
-        />
+        />}
       </View>
     ),
   };
 
-  const header = (
-    <View style={styles.header}>
-      {announcement ? (
-        <View style={[styles.announcement, { backgroundColor: c.primarySoft }]}>
-          <Sparkles size={16} color={c.primary} />
-          <Text variant="caption" tone="primary" style={styles.flex}>
-            {announcement}
-          </Text>
-        </View>
-      ) : null}
-
-      {sections.includes('hero') ? null : searchBox}
-      {sections.map((name) => blocks[name] ?? null)}
-
-      {fiyatDusenler && homeRails.data?.priceDropped?.length ? (
-        <ListingRail
-          title="Fiyatı düşenler"
-          subtitle="Yakın zamanda indirime giren ilanlar"
-          items={homeRails.data.priceDropped}
-          onSeeAll={() => router.push({ pathname: '/sonuclar', params: { priceDropped: '1', title: 'Fiyatı düşenler' } })}
-        />
-      ) : null}
-
+  const prioritizeCity = discovery && !!nearby.city && sections.includes('featured');
+  const nearbyBlock = (
+    <>
       {nearby.city ? (
+        near.isError && !near.data ? <ErrorState compact error={near.error} onRetry={() => void near.refetch()} /> :
         !near.isLoading && (near.data?.listings?.length ?? 0) === 0 ? (
           <View style={[styles.nearbyCard, { backgroundColor: c.surface, borderColor: c.border }]}>
             <View style={[styles.nearbyIcon, { backgroundColor: c.elevated }]}>
@@ -237,6 +224,39 @@ export default function DiscoverScreen() {
           </View>
         </View>
       )}
+    </>
+  );
+
+  const header = (
+    <View style={styles.header}>
+      {announcement ? (
+        <View style={[styles.announcement, { backgroundColor: c.primarySoft }]}>
+          <Sparkles size={16} color={c.primary} />
+          <Text variant="caption" tone="primary" style={styles.flex}>
+            {announcement}
+          </Text>
+        </View>
+      ) : null}
+
+      {sections.includes('hero') ? null : searchBox}
+      {sections.map((name) => name === 'featured' && prioritizeCity ? (
+        <View key={name} style={styles.headerGroup}>
+          {nearbyBlock}
+          {blocks[name]}
+        </View>
+      ) : blocks[name] ?? null)}
+      {homeRails.isError && !homeRails.data && !showFeed ? <ErrorState compact error={homeRails.error} onRetry={() => void homeRails.refetch()} /> : null}
+
+      {fiyatDusenler && homeRails.data?.priceDropped?.length ? (
+        <ListingRail
+          title="Fiyatı düşenler"
+          subtitle="Yakın zamanda indirime giren ilanlar"
+          items={homeRails.data.priceDropped}
+          onSeeAll={() => router.push({ pathname: '/sonuclar', params: { priceDropped: '1', title: 'Fiyatı düşenler' } })}
+        />
+      ) : null}
+
+      {prioritizeCity ? null : nearbyBlock}
 
       {recent.length ? (
         <ListingRail title="Son baktıklarınız" items={recent} onSeeAll={() => router.push('/son-bakilanlar')} />
@@ -297,7 +317,7 @@ export default function DiscoverScreen() {
         title="Şehrinizi seçin"
         value={nearby.city}
         onSelect={(city) => void nearby.setCity(city)}
-        allLabel="Şehir seçme"
+        allLabel="Tüm Türkiye"
       />
     </View>
   );
@@ -342,7 +362,7 @@ function CategoryStrip({
               <View style={[styles.catIcon, { backgroundColor: `${tint}1a` }]}>
                 <Icon size={26} color={tint} strokeWidth={1.9} />
               </View>
-              <Text variant="small" numberOfLines={1} style={styles.catLabel}>
+              <Text variant="small" numberOfLines={3} style={styles.catLabel}>
                 {cat.name}
               </Text>
               {counts[cat.id] ? (
@@ -377,6 +397,7 @@ const styles = StyleSheet.create({
     borderBottomWidth: hairline,
   },
   topActions: { flexDirection: 'row', alignItems: 'center' },
+  headerGroup: { gap: space.xl },
   header: { gap: space.xl, paddingTop: space.lg, marginHorizontal: -space.md, paddingBottom: space.sm },
   announcement: {
     marginHorizontal: space.lg,
@@ -386,6 +407,7 @@ const styles = StyleSheet.create({
     padding: space.md,
     borderRadius: radius.md,
   },
+  headRow: {flexDirection:'row', alignItems:'center', gap:space.sm, flexWrap:'wrap'},
   hero: { paddingHorizontal: space.lg, gap: 2 },
   heroBlock: { gap: space.xl },
   search: {
@@ -393,7 +415,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: space.sm,
-    height: 50,
+    minHeight: 50,
     paddingHorizontal: space.lg,
     borderRadius: radius.lg,
     borderWidth: 1,
@@ -401,7 +423,7 @@ const styles = StyleSheet.create({
   },
   catWrap: { marginTop: -space.xs },
   catRow: { paddingHorizontal: space.lg, gap: space.md, flexDirection: 'row' },
-  catItem: { width: 72, alignItems: 'center', gap: 6 },
+  catItem: { width: 96, alignItems: 'center', gap: 6 },
   catIcon: { width: 60, height: 60, borderRadius: 20, alignItems: 'center', justifyContent: 'center' },
   catLabel: { textAlign: 'center' },
   catCount: { marginTop: -4 },
@@ -422,7 +444,7 @@ const styles = StyleSheet.create({
     borderWidth: hairline,
   },
   nearbyPromptHead: { flexDirection: 'row', alignItems: 'center', gap: space.md },
-  nearbyActions: { flexDirection: 'row', gap: space.sm },
+  nearbyActions: { flexDirection: 'row', flexWrap: 'wrap', gap: space.sm },
   nearbyIcon: { width: 40, height: 40, borderRadius: 12, alignItems: 'center', justifyContent: 'center' },
   changeCity: { flexDirection: 'row', alignItems: 'center', gap: 4, paddingHorizontal: space.lg, marginTop: space.sm },
   feedTitle: { paddingHorizontal: space.lg },

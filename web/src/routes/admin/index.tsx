@@ -96,7 +96,9 @@ function Dashboard() {
       />
 
       {alerts.length ? (
-        <div className="mb-5 grid gap-2 md:grid-cols-3">
+        <section className="mb-6 rounded-2xl border border-border bg-surface p-4 shadow-card">
+          <h2 className="mb-3 text-lg font-semibold">İşlem bekleyenler</h2>
+          <div className="grid gap-2 md:grid-cols-3">
           {alerts.map((a) => (
             <Link
               key={a.to}
@@ -114,9 +116,11 @@ function Dashboard() {
               <span className="text-xs font-semibold underline-offset-2 hover:underline">Git →</span>
             </Link>
           ))}
-        </div>
+          </div>
+        </section>
       ) : null}
 
+      <h2 className="mb-3 text-lg font-semibold">Genel görünüm</h2>
       <div className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-6">
         <StatCard
           label="Yayındaki ilan"

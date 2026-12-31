@@ -3,21 +3,18 @@ import { Pagination } from "@/components/listing/Pagination";
 import { useModalPanel } from "@/lib/use-modal-panel";
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import {
-  ArrowUpDown,
   Check,
   ChevronRight,
   LayoutGrid,
   List as ListIcon,
   LocateFixed,
-  MapPin,
   RotateCcw,
   Search,
-  SlidersHorizontal,
   X,
 } from "lucide-react";
 import { toast } from "sonner";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { useCompareList } from "@/components/listing/CompareBar";
+import { ResultsTools } from "@/components/search/ResultsTools";
 import { useViewPreference } from "@/lib/use-view-pref";
 import { getCategory, listCategoryRoots, searchCatalogWithContext } from "@/lib/server/catalog";
 import { attrsToSearch, normalizeFilterRanges, parseAttrs, parseSearch, toFilters, type CatalogSearch } from "@/lib/search-params";
@@ -27,7 +24,7 @@ import { Filters, type FilterState } from "@/components/listing/Filters";
 import { ListingGridSkeleton } from "@/components/listing/ListingGridSkeleton";
 import { SaveSearchButton } from "@/components/search/SaveSearchButton";
 import { Button, buttonVariants } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
+import { AutocompleteSearchBar } from "@/components/navbar/SearchBar";
 import { cn, formatNumber } from "@/lib/utils";
 import { CategoryButtons } from "@/components/listing/CategoryPicker";
 
@@ -119,12 +116,6 @@ function SearchPage() {
   const [mobileSortOpen, setMobileSortOpen] = useState(false);
   const [mobileSortVisible, setMobileSortVisible] = useState(false);
 
-  // Arama input durumu
-  const [keyword, setKeyword] = useState(search.q ?? "");
-  useEffect(() => {
-    setKeyword(search.q ?? "");
-  }, [search.q]);
-
   const initial = useMemo<FilterState>(() => {
     const attrs = parseAttrs(search.attrs) ?? {};
     return {
@@ -165,7 +156,6 @@ function SearchPage() {
     return () => root.classList.remove("mobile-nav-lock");
   }, [mobileFilterOpen, mobileSortOpen]);
 
-  const compareCount = useCompareList().length;
   const filterTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const sortTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -236,11 +226,6 @@ function SearchPage() {
     closeSortDrawer();
   }
 
-  function handleSearchSubmit(e: React.FormEvent) {
-    e.preventDefault();
-    apply({ q: keyword.trim() || undefined, page: "1" });
-  }
-
   /** Taking a chip off changes only that value; filters typed but not applied stay out of the URL. */
   function removeFromSearch(change: Partial<CatalogSearch>) {
     void nav({ to: "/search", search: { ...search, ...change, page: "1" } });
@@ -254,7 +239,6 @@ function SearchPage() {
 
   function resetAllFilters() {
     setFilters({ attrs: {} });
-    setKeyword("");
     void nav({ to: "/search", search: { page: "1" } });
     closeFilterDrawer();
   }
@@ -267,8 +251,7 @@ function SearchPage() {
       id: "q",
       label: `“${search.q}”`,
       onRemove: () => {
-        setKeyword("");
-        removeFromSearch({ q: undefined });
+            removeFromSearch({ q: undefined });
       },
     });
   }
@@ -413,36 +396,7 @@ function SearchPage() {
 
   return (
     <div className="mx-auto max-w-6xl px-4 py-4 sm:py-8">
-      {/* 1. Üst Arama Kutusu (Hem Mobilde Hem Masaüstünde Görünür) */}
-      <form onSubmit={handleSearchSubmit} className="relative mb-3 flex items-center gap-2">
-        <div className="relative flex-1">
-          <Search className="pointer-events-none absolute left-3.5 top-1/2 size-4.5 -translate-y-1/2 text-subtle" />
-          <Input
-            aria-label="İlan ara"
-            value={keyword}
-            onChange={(e) => setKeyword(e.target.value)}
-            placeholder="Kelime, marka veya ilan no ile arayın..."
-            className="h-11 rounded-xl bg-surface pl-10 pr-9 text-sm shadow-xs border-border sm:h-12"
-          />
-          {keyword ? (
-            <button
-              type="button"
-              onClick={() => {
-                setKeyword("");
-                apply({ q: undefined, page: "1" });
-              }}
-              aria-label="Aramayı temizle"
-              className="absolute right-2.5 top-1/2 -translate-y-1/2 grid size-7 place-items-center rounded-full text-muted hover:text-fg hover:bg-elevated transition-colors"
-            >
-              <X className="size-4" />
-            </button>
-          ) : null}
-        </div>
-        <Button type="submit" className="h-11 px-4 rounded-xl font-medium sm:h-12 sm:px-6">
-          Ara
-        </Button>
-      </form>
-
+      <AutocompleteSearchBar initialQuery={search.q} className="z-30 mb-4 md:hidden" />
       {/* 2. Hızlı Kategori Gezintisi (Yatay Kaydırılabilir Çipler) */}
       <details open={Boolean(currentCategory) && !categoryInferred} className="mb-4 rounded-xl border border-border bg-surface px-3 sm:px-4">
         <summary className="flex min-h-12 cursor-pointer list-none items-center justify-between gap-3 text-sm font-semibold text-fg">
@@ -576,33 +530,6 @@ function SearchPage() {
             </button>
           ) : null}
 
-          {/* Mobilde Filtrele Butonu */}
-          <Button
-            variant="outline"
-            size="sm"
-            className="flex items-center gap-1.5 rounded-lg text-xs font-semibold lg:hidden"
-            onClick={openFilterDrawer}
-          >
-            <SlidersHorizontal className="size-3.5" />
-            <span>Filtrele</span>
-            {activeFilterCount > 0 ? (
-              <span className="grid size-4.5 place-items-center rounded-full bg-primary-solid text-[10px] text-primary-fg font-bold">
-                {activeFilterCount}
-              </span>
-            ) : null}
-          </Button>
-
-          {/* Mobilde Sırala Butonu */}
-          <Button
-            variant="outline"
-            size="sm"
-            className="flex items-center gap-1.5 rounded-lg text-xs font-semibold lg:hidden"
-            onClick={openSortDrawer}
-          >
-            <ArrowUpDown className="size-3.5" />
-            <span>Sırala</span>
-          </Button>
-
           {/* Görünüm Değiştirici: Liste / 2'li Izgara */}
           <div className="flex rounded-lg border border-border bg-surface p-0.5 shadow-2xs">
             <button
@@ -635,6 +562,7 @@ function SearchPage() {
         </div>
       </div>
 
+      <ResultsTools search={search} count={activeFilterCount} onFilter={openFilterDrawer} onSort={openSortDrawer} />
       {/* 4. Aktif Filtre Çipleri (Rozetler) */}
       {activeChips.length > 0 ? (
         <div className="mb-4 flex flex-wrap items-center gap-1.5">
@@ -666,7 +594,7 @@ function SearchPage() {
       ) : null}
 
       {/* 5. Ana İçerik: Sol Filtre Kenar Çubuğu + Sağ İlan Listesi */}
-      <div className="grid gap-6 lg:grid-cols-[280px_1fr]">
+      <div className="grid gap-6 lg:grid-cols-[272px_minmax(0,1fr)]">
         {/* Masaüstü Filtre Kenar Çubuğu */}
         <div className="hidden lg:block">
           <Filters
@@ -699,23 +627,10 @@ function SearchPage() {
                     İlan Ver
                   </Link>
               </div>
-              <div className="mt-6 border-t border-border/60 pt-6">
-                <p className="text-xs font-medium uppercase tracking-wider text-muted">Popüler Aramalar</p>
-                <div className="mt-3 flex flex-wrap justify-center gap-1.5">
-                  {["Civic", "3+1", "iPhone", "Kiralık Daire", "Megane", "Sahibinden"].map((q) => (
-                    <button
-                      key={q}
-                      type="button"
-                      className="rounded-full border border-border bg-elevated px-3 py-1.5 text-xs font-medium text-fg hover:border-primary hover:text-primary transition-colors"
-                      onClick={() => {
-                        setKeyword(q);
-                        void nav({ to: "/search", search: { q, page: "1" } });
-                      }}
-                    >
-                      {q}
-                    </button>
-                  ))}
-                </div>
+              <div className="mt-5 flex flex-wrap justify-center gap-2">
+                {categoryRoots.slice(0, 5).map((root) => (
+                  <Link className="rounded-full bg-elevated px-3 py-2 text-sm hover:text-primary" key={root.slug} to="/category/$slug" params={{slug: root.slug}}>{root.name}</Link>
+                ))}
               </div>
             </div>
           ) : (
@@ -734,42 +649,6 @@ function SearchPage() {
 
           <Pagination page={result.page} pages={result.pages} search={search} />
         </div>
-      </div>
-
-      {/* 6. Mobil Kayan / Yapışkan Eylem Çubuğu (Floating Sticky Bar) */}
-      <div
-        className={cn(
-          "fixed left-1/2 z-30 flex -translate-x-1/2 items-center gap-1 rounded-full border border-border bg-surface/95 p-1.5 shadow-2xl backdrop-blur-md lg:hidden",
-          compareCount > 0
-            ? "bottom-[calc(9.75rem+env(safe-area-inset-bottom,0px))] md:bottom-20"
-            : "bottom-[calc(5.5rem+env(safe-area-inset-bottom,0px))] md:bottom-4",
-        )}
-      >
-        <button
-          type="button"
-          onClick={openFilterDrawer}
-          className="flex items-center gap-1.5 rounded-full bg-primary-solid px-3.5 py-2 text-xs font-semibold text-primary-fg shadow-sm transition-transform active:scale-95"
-        >
-          <SlidersHorizontal className="size-3.5" />
-          <span>Filtrele {activeFilterCount > 0 ? `(${activeFilterCount})` : ""}</span>
-        </button>
-        <div className="h-4 w-px bg-border" />
-        <button
-          type="button"
-          onClick={openSortDrawer}
-          className="flex items-center gap-1.5 rounded-full px-3 py-2 text-xs font-semibold text-fg hover:bg-elevated transition-transform active:scale-95"
-        >
-          <ArrowUpDown className="size-3.5 text-muted" />
-          <span>Sırala</span>
-        </button>
-        <div className="h-4 w-px bg-border" />
-        <Link
-          to="/harita"
-          className="flex items-center gap-1.5 rounded-full px-3 py-2 text-xs font-semibold text-fg hover:bg-elevated transition-transform active:scale-95"
-        >
-          <MapPin className="size-3.5 text-primary" />
-          <span>Harita</span>
-        </Link>
       </div>
 
       {/* 7. Mobil Filtre Çekmecesi (Alt Çekmece) */}

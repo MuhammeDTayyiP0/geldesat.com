@@ -11,7 +11,7 @@ import { NotFound } from "@/components/common/NotFound";
 import { DeletionBanner } from "@/components/account/DeletionBanner";
 import { Toaster } from "sonner";
 import { appCss, criticalFonts } from "@/lib/critical-assets";
-import { jsonLd } from "@/lib/seo";
+import { DEFAULT_OG_IMAGE, jsonLd } from "@/lib/seo";
 import { getThemePref, useThemePref } from "@/lib/theme";
 import { useAutoVersionCheck } from "@/lib/app-version";
 import { getWebFlags } from "@/lib/server/config";
@@ -60,7 +60,7 @@ export const Route = createRootRoute({
       { property: "og:type", content: "website" },
       { property: "og:title", content: `${APP_NAME} — Türkiye İlan Platformu` },
       { property: "og:description", content: "Emlak, vasıta ve ikinci el ilanlar. Güvenli alım satım." },
-      { property: "og:image", content: `${BASE}/og.jpg` },
+      { property: "og:image", content: DEFAULT_OG_IMAGE },
       { property: "og:image:width", content: "1200" },
       { property: "og:image:height", content: "630" },
       // Twitter / X
@@ -68,7 +68,7 @@ export const Route = createRootRoute({
       { name: "twitter:site", content: "@geldesat" },
       { name: "twitter:title", content: `${APP_NAME} — Türkiye İlan Platformu` },
       { name: "twitter:description", content: "Emlak, vasıta ve ikinci el ilanlar. Güvenli alım satım." },
-      { name: "twitter:image", content: `${BASE}/og.jpg` },
+      { name: "twitter:image", content: DEFAULT_OG_IMAGE },
     ],
     links: [
       { rel: "icon", type: "image/svg+xml", href: "/favicon.svg" },
@@ -88,7 +88,7 @@ export const Route = createRootRoute({
           name: APP_NAME,
           url: BASE,
           logo: `${BASE}/pwa-icon.png`,
-          image: `${BASE}/og.jpg`,
+          image: DEFAULT_OG_IMAGE,
           sameAs: [],
           contactPoint: [
             {
@@ -161,11 +161,11 @@ function Shell() {
       <TopProgressBar />
       <Header className={isChatThread ? "hidden md:block" : undefined} />
       {isChatThread ? null : <DeletionBanner />}
+      {isChatThread ? null : <CookieBanner />}
       <main id="icerik" tabIndex={-1} className={isChat ? "flex min-h-0 flex-1 flex-col overflow-hidden" : "flex-1 md:pb-12"}>
         <Outlet />
       </main>
       {isChat ? null : <Footer />}
-      {isChatThread ? null : <CookieBanner />}
       {compareEnabled ? <CompareBar /> : null}
       {hideBottomNav ? null : <BottomNav />}
       <Toaster position="top-center" richColors theme={theme} />

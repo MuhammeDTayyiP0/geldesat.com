@@ -40,24 +40,29 @@ export function isListingLive(listing: { status?: string | null; expires_at?: st
   return listing.status === "ACTIVE" && !isListingExpired(listing);
 }
 
-/** Up to two highlight attributes (year, km, m², rooms) for cards, picked like the app does. */
+/** Category-specific highlights for cards, picked like the app does. */
 export function listingHighlights(attrs: Record<string, string | number> | null | undefined): string[] {
   const out: string[] = [];
   if (!attrs) return out;
   const pick = (keys: string[], suffix = "") => {
     for (const key of keys) {
-      const v = attrs[key];
-      if (v !== undefined && v !== "" && out.length < 2) {
-        // A year is not a quantity: 2018, not 2.018.
-        out.push(typeof v === "number" && key !== "Yıl" ? `${formatNumber(v)}${suffix}` : `${v}${suffix}`);
+      const value = String(attrs[key] ?? "").trim();
+      if (value && out.length < 3) {
+        const quantity = suffix && /^\d+$/.test(value) ? formatNumber(Number(value)) : value;
+        out.push(quantity.toLowerCase().endsWith(suffix.trim()) ? quantity : quantity + suffix);
         return;
       }
     }
   };
-  pick(["Yıl"]);
-  pick(["KM"], " km");
+  pick(["Yıl", "Model Yılı"]);
+  pick(["KM", "Kilometre"], " km");
+  pick(["Yakıt", "Yakıt Tipi"]);
   pick(["m²", "m² (Net)", "m² (Brüt)"], " m²");
   pick(["Oda Sayısı"]);
+  pick(["Bulunduğu Kat", "Kat"]);
+  pick(["Marka"]);
+  pick(["Model"]);
+  pick(["Dahili Hafıza", "Depolama Kapasitesi", "Kapasite", "Durumu"]);
   return out;
 }
 

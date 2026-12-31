@@ -186,7 +186,7 @@ function normalizeCurrency(raw: unknown): Currency {
   return raw === "USD" || raw === "EUR" ? raw : "TRY";
 }
 
-function computeQualityScore(input: {
+function computeQualityScore(step: StepKey, input: {
   title: string;
   description: string;
   imagesCount: number;
@@ -208,7 +208,11 @@ function computeQualityScore(input: {
   const score = Math.min(100, titlePts + descPts + photoPts + attrPts + locPts);
 
   let hint = "Harika! İlanınız alıcılar için çok detaylı görünüyor.";
-  if (input.imagesCount < 3) hint = "En az 3 net fotoğraf eklemek etkileşimi artırır.";
+  if (step === "details" && titleLen < 20) hint = "Başlığa marka, model veya ayırt edici bir özellik ekleyin.";
+  else if (step === "details" && descLen < 80) hint = "Ürünün durumunu ve varsa kusurlarını açıklayın.";
+  else if (step === "location" && !input.neighborhood) hint = "Mahalle seçerseniz alıcılar konumu daha kolay bulur.";
+  else if (step === "attributes" && filledAttrs < input.attrs.length) hint = "Filtrelerde görünmek için kalan özellikleri doldurun.";
+  else if (input.imagesCount < 3) hint = "En az 3 net fotoğraf eklemek etkileşimi artırır.";
   else if (descLen < 80) hint = "Açıklamayı biraz daha detaylandırın.";
   else if (titleLen < 20) hint = "Başlıkta marka, model veya önemli özellikleri belirtin.";
   else if (input.attrs.length > 0 && filledAttrs < input.attrs.length) hint = "Kalan özellikleri doldurarak aramalarda öne çıkın.";
@@ -1091,7 +1095,7 @@ function PostForm() {
     }
   }
 
-  const quality = computeQualityScore({
+  const quality = computeQualityScore(step, {
     title,
     description,
     imagesCount: images.length,
@@ -1205,23 +1209,9 @@ function PostForm() {
       />
 
       {benzerIlanAcik && step !== "category" ? (
-        <div className="mt-4 rounded-xl border border-border bg-surface p-3 lg:hidden">
-          <div className="flex items-center justify-between gap-2 text-xs font-semibold">
-            <span className="flex items-center gap-1.5">
-              <Sparkles className="size-3.5 text-primary" aria-hidden="true" /> İlan Kalite Puanı
-            </span>
-            <span className="tabular-nums text-primary">{quality.score}/100</span>
-          </div>
-          <div className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-elevated">
-            <div
-              className={cn(
-                "h-full rounded-full transition-all",
-                quality.score >= 80 ? "bg-ok" : quality.score >= 50 ? "bg-primary-solid" : "bg-warn",
-              )}
-              style={{ width: `${quality.score}%` }}
-            />
-          </div>
-          <p className="mt-1.5 text-[11px] text-muted">{quality.hint}</p>
+        <div className="mt-2 flex items-center gap-3 rounded-lg bg-primary/5 px-3 py-2 text-sm lg:hidden">
+          <span className="shrink-0 font-bold tabular-nums text-primary" aria-label={`İlan kalitesi 100 üzerinden ${quality.score}`}>{quality.score}/100</span>
+          <p className="text-muted">{quality.hint}</p>
         </div>
       ) : null}
 
@@ -2152,7 +2142,7 @@ function Stepper({
   const activeIdx = steps.indexOf(step);
   return (
     <>
-      <div className="mt-5 md:hidden">
+      <div className="mt-3 md:hidden">
         <div className="flex items-baseline justify-between text-sm">
           <p className="font-semibold">{STEP_META[step].label}</p>
           <p className="text-xs text-muted">
@@ -2164,7 +2154,9 @@ function Stepper({
             <span key={s} className={cn("h-1.5 flex-1 rounded-full", i <= activeIdx ? "bg-primary-solid" : "bg-elevated")} />
           ))}
         </div>
-        <div className="mt-2.5 flex gap-1.5 overflow-x-auto pb-0.5">
+        <details key={step} className="mt-1">
+          <summary className="w-fit cursor-pointer py-2 text-sm font-medium text-primary">Adımları göster</summary>
+          <div className="flex flex-wrap gap-1.5">
           {steps.map((s, i) => {
             const done = i < activeIdx;
             const current = s === step;
@@ -2176,7 +2168,7 @@ function Stepper({
                 disabled={!canPick || locked}
                 onClick={() => onPick(s)}
                 className={cn(
-                  "inline-flex shrink-0 items-center gap-1 rounded-full border px-2.5 py-1 text-xs font-medium transition-colors disabled:cursor-default",
+                  "inline-flex min-h-10 shrink-0 items-center gap-1 rounded-full border px-2.5 py-1 text-sm font-medium transition-colors disabled:cursor-default",
                   current
                     ? "border-primary bg-primary/10 text-primary"
                     : done || canPick
@@ -2190,9 +2182,10 @@ function Stepper({
             );
           })}
         </div>
+        </details>
       </div>
 
-      <ol className="mt-8 hidden items-center md:flex" aria-label="İlan adımları">
+      <ol className="mt-6 hidden items-center md:flex" aria-label="İlan adımları">
         {steps.map((s, i) => {
           const done = i < activeIdx;
           const current = s === step;

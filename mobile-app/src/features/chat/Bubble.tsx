@@ -111,18 +111,18 @@ export const Bubble = memo(function Bubble({
     const status = OFFER_STATUS[m.meta.status ?? 'pending'] ?? OFFER_STATUS.pending;
     const pending = m.meta.status === 'pending';
     body = (
-      <View style={[styles.offer, { backgroundColor: mine ? 'rgba(255,255,255,0.12)' : c.primarySoft }]}>
+      <View style={[styles.offer, { backgroundColor: mine ? 'rgba(255,255,255,0.12)' : status.tone === 'ok' ? c.okSoft : status.tone === 'danger' ? c.dangerSoft : c.primarySoft }]}>
         <View style={styles.offerHead}>
           <HandCoins size={18} color={mine ? '#fff' : c.primary} />
           <Text variant="label" style={{ color: mine ? '#fff' : c.primary }}>
-            {m.meta.counter ? 'Karşı teklif' : 'Teklif'}
+            {m.meta.counter ? 'Karşı teklif' : 'Fiyat teklifi'}
           </Text>
         </View>
         <Text variant="title" style={{ color: fg }}>
           {formatPrice(m.meta.amount, m.meta.currency ?? listingCurrency)}
         </Text>
         {/* On your own (blue) bubble green and red were unreadable: white there. */}
-        <Text variant="small" style={{ color: mine ? '#ffffff' : status.tone === 'ok' ? c.ok : status.tone === 'danger' ? c.danger : sub, fontWeight: '700' }}>
+        <Text variant="small" style={{ color: mine ? c.bubbleMineText : status.tone === 'ok' ? c.ok : status.tone === 'danger' ? c.danger : status.tone === 'primary' ? c.primary : c.muted, fontWeight: '700' }}>
           {status.label}
         </Text>
         {!mine && pending ? (
@@ -257,7 +257,7 @@ const styles = StyleSheet.create({
   footer: { flexDirection: 'row', alignItems: 'center', gap: 3, alignSelf: 'flex-end', paddingHorizontal: 4 },
   deleted: { fontStyle: 'italic' },
   image: { width: 220, height: 220, borderRadius: 14 },
-  offer: { borderRadius: radius.md, padding: space.md, gap: 4, minWidth: 210 },
+  offer: { borderRadius: radius.md, padding: space.md, gap: space.sm, minWidth: 190 },
   offerHead: { flexDirection: 'row', alignItems: 'center', gap: space.xs },
   offerActions: { flexDirection: 'row', gap: space.xs, marginTop: space.sm, flexWrap: 'wrap' },
   location: { gap: space.xs, width: 232, marginHorizontal: -space.sm + 2, marginTop: -2 },

@@ -122,7 +122,7 @@ function AttributesPage() {
             <tbody>
               {rows.map((a) => (
                 <tr key={a.id} className="hover:bg-elevated/50">
-                  <Td>
+                  <Td label="Özellik">
                     <button type="button" onClick={() => setEditing(a)} className="text-left">
                       <p className="font-medium hover:text-primary">
                         {a.name} {a.unit ? <span className="text-xs font-normal text-muted">({a.unit})</span> : null}
@@ -130,10 +130,10 @@ function AttributesPage() {
                       <p className="font-mono text-[11px] text-subtle">{a.id}</p>
                     </button>
                   </Td>
-                  <Td>
+                  <Td label="Tür">
                     <Pill tone={a.type === "SELECT" || a.type === "MULTI" ? "primary" : a.type === "NUMBER" ? "violet" : "muted"}>{ATTRIBUTE_TYPE_LABEL[a.type] ?? a.type}</Pill>
                   </Td>
-                  <Td className="max-w-[360px]">
+                  <Td label="Seçenekler" className="max-w-[360px]">
                     {a.options?.length && a.type !== "BOOLEAN" ? (
                       <p className="truncate text-xs text-muted" title={a.options.join(", ")}>
                         <span className="font-semibold text-fg">{a.options.length}</span> · {a.options.slice(0, 6).join(", ")}
@@ -143,7 +143,7 @@ function AttributesPage() {
                       <span className="text-xs text-subtle">—</span>
                     )}
                   </Td>
-                  <Td>
+                  <Td label="Kullanım">
                     <button type="button" onClick={() => setUsage(a)} className="text-left text-xs hover:text-primary">
                       {a.categories ? (
                         <>
@@ -156,7 +156,7 @@ function AttributesPage() {
                       )}
                     </button>
                   </Td>
-                  <Td>
+                  <Td label="İşlemler">
                     <Menu>
                       <MenuItem icon={Pencil} onSelect={() => setEditing(a)}>
                         Düzenle

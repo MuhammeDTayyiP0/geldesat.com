@@ -164,7 +164,7 @@ export function AccountShell({
           </aside>
         ) : null}
         <div className="min-w-0">
-          <header className={cn("mb-5 flex items-center justify-between gap-3", hub && "md:mb-6")}>
+          <header className={cn("mb-5 flex flex-wrap items-center justify-between gap-3", hub && "md:mb-6")}>
             <div className="flex min-w-0 items-center gap-1">
               {user && !hub ? (
                 <Link
@@ -176,11 +176,11 @@ export function AccountShell({
                 </Link>
               ) : null}
               <div className="min-w-0">
-                <h1 className="truncate text-xl font-semibold tracking-tight md:text-2xl">{title}</h1>
+                <h1 className="break-words text-xl font-semibold tracking-tight md:text-2xl">{title}</h1>
                 {description ? <p className="mt-0.5 hidden text-sm text-muted sm:block">{description}</p> : null}
               </div>
             </div>
-            {actions ? <div className="flex shrink-0 items-center gap-2">{actions}</div> : null}
+            {actions ? <div className="flex max-w-full flex-wrap items-center gap-2">{actions}</div> : null}
           </header>
           {children}
         </div>

@@ -174,7 +174,7 @@ function AuditPage() {
                           : undefined
                       }
                     >
-                      <Td>
+                      <Td label="Ayrıntılar">
                         {e.meta ? (
                           <button
                             type="button"
@@ -190,21 +190,21 @@ function AuditPage() {
                           </button>
                         ) : null}
                       </Td>
-                      <Td className="whitespace-nowrap text-xs">
+                      <Td label="Zaman" className="whitespace-nowrap text-xs">
                         <span className="block font-medium">{relative(e.created_at)}</span>
                         <span className="text-muted">{dateTime(e.created_at)}</span>
                       </Td>
-                      <Td>
+                      <Td label="Yönetici">
                         <span className="flex items-center gap-2">
                           <Avatar name={e.admin_name} size={24} />
                           <span className="text-sm">{e.admin_name}</span>
                         </span>
                       </Td>
-                      <Td>
+                      <Td label="Tür">
                         <Pill tone={actionTone(e.action)}>{TARGET_LABEL[e.target_type] ?? e.target_type}</Pill>
                         <span className="mt-0.5 block font-mono text-[10px] text-subtle">{e.action}</span>
                       </Td>
-                      <Td className="max-w-[560px]">
+                      <Td label="İşlem" className="max-w-[560px]">
                         <p className="text-sm">{e.summary}</p>
                         {/* A deleted record has nothing left to open. */}
                         {e.action.endsWith(".delete") ? null : e.target_id && (e.target_type === "listing" || e.target_type === "user") ? (

@@ -3,7 +3,7 @@ import type { ListingCard } from "./server/helpers";
 
 export const SITE_NAME = "GeldeSat";
 export const BASE_URL = "https://www.geldesat.com";
-export const DEFAULT_OG_IMAGE = `${BASE_URL}/og.jpg`;
+export const DEFAULT_OG_IMAGE = `${BASE_URL}/geldesat-social.png`;
 
 const JSON_LD_ESCAPES: Record<string, string> = {
   "<": "\\u003c",

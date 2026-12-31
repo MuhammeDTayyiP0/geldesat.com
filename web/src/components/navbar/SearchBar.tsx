@@ -12,6 +12,10 @@ import {
 } from "lucide-react";
 import React, { useEffect, useId, useRef, useState } from "react";
 import { autocompleteSuggestions } from "@/lib/server/catalog";
+import { useNearbyCity } from "@/lib/nearby-city";
+import { TURKEY_CITIES } from "@/lib/data/locations";
+import { useFlag } from "@/lib/use-flag";
+import { parseSearch } from "@/lib/search-params";
 import { cn } from "@/lib/utils";
 import { MAIN_NAV_CATEGORIES, POPULAR_SEARCH_TERMS, RECENT_SEARCHES_KEY } from "./nav-data";
 
@@ -27,6 +31,12 @@ export function AutocompleteSearchBar({
   className?: string;
 }) {
   const navigate = useNavigate();
+  const homepage = useRouterState({select: (s) => s.location.pathname === "/"});
+  const discovery = useFlag("kesif_v2");
+  const nearby = useNearbyCity();
+  const citySearch = discovery && homepage;
+  const existing = useRouterState({ select: (s) => s.location.pathname === "/search" ? s.location.search : null });
+  const current = parseSearch(existing ?? {});
   const inputId = useId();
   const listboxId = useId();
   const containerRef = useRef<HTMLDivElement>(null);
@@ -39,7 +49,7 @@ export function AutocompleteSearchBar({
   const urlCategory = useRouterState({
     select: (s) => {
       const cat = (s.location.search as { category?: unknown }).category;
-      return typeof cat === "string" && MAIN_NAV_CATEGORIES.some((c) => c.slug === cat) ? cat : "all";
+      return typeof cat === "string" ? cat : "all";
     },
   });
 
@@ -136,21 +146,34 @@ export function AutocompleteSearchBar({
     }
   }
 
+  function buildSearch(term: string, selection = selectedCategory) {
+    const category = selection === "all" ? undefined : selection;
+    const next = {
+      ...current,
+      ...(citySearch ? { city: nearby.city ?? undefined } : {}),
+      q: term.trim() || undefined,
+      category,
+      page: undefined,
+    };
+    if (category === current.category) return next;
+    return {
+      ...next,
+      attrs: undefined,
+      minYear: undefined,
+      maxYear: undefined,
+      minKm: undefined,
+      maxKm: undefined,
+      minM2: undefined,
+      maxM2: undefined,
+    };
+  }
+
   function executeSearch(searchTerm: string, categorySlug?: string) {
     const finalTerm = searchTerm.trim();
     if (finalTerm) saveSearchTerm(finalTerm);
     setIsOpen(false);
     onSearchSubmit?.();
-
-    const searchParams: { q?: string; category?: string } = {};
-    if (finalTerm) searchParams.q = finalTerm;
-    if (categorySlug && categorySlug !== "all") {
-      searchParams.category = categorySlug;
-    } else if (selectedCategory && selectedCategory !== "all") {
-      searchParams.category = selectedCategory;
-    }
-
-    void navigate({ to: "/search", search: searchParams });
+    void navigate({ to: "/search", search: buildSearch(finalTerm, categorySlug) });
   }
 
   function handleFormSubmit(e: React.FormEvent) {
@@ -169,16 +192,26 @@ export function AutocompleteSearchBar({
 
   return (
     <div ref={containerRef} className={cn("relative w-full", className)}>
-      <form onSubmit={handleFormSubmit} className="relative flex items-center w-full">
+      <form onSubmit={handleFormSubmit} className="relative flex w-full flex-wrap items-center">
+        {citySearch && <label className="order-last mt-2 flex h-9 w-full items-center gap-1 text-sm font-medium text-primary md:order-first md:mr-2 md:mt-0 md:w-auto">
+          <MapPin size={16} />
+          <select aria-label="Aranacak şehir" value={nearby.city ?? ""} onChange={(e) => nearby.setCity(e.target.value || null)} className="h-full max-w-32 rounded-md bg-surface md:max-w-24">
+            <option value="">Tüm Türkiye</option>
+            {TURKEY_CITIES.map((c) => <option key={c.id} value={c.name}>{c.name}</option>)}
+          </select>
+        </label>}
         {/* Kategori Seçici Seçeneği (Opsiyonel Sol Filtre) */}
         <div className="relative hidden lg:flex items-center">
           <select
             value={selectedCategory}
             onChange={(e) => setSelectedCategory(e.target.value)}
-            className="h-10 pl-3 pr-7 text-xs font-medium text-muted bg-elevated/60 hover:bg-elevated border-y border-l border-border rounded-l-lg appearance-none cursor-pointer focus:outline-hidden transition-colors"
+            className="h-10 max-w-36 truncate pl-3 pr-7 text-xs font-medium text-muted bg-elevated/60 hover:bg-elevated border-y border-l border-border rounded-l-lg appearance-none cursor-pointer focus:outline-hidden transition-colors"
             aria-label="Kategori filtresi"
           >
-            <option value="all">Tüm Kategoriler</option>
+            <option value="all">Tüm kategoriler</option>
+            {selectedCategory !== "all" && !MAIN_NAV_CATEGORIES.some((c) => c.slug === selectedCategory) ? (
+              <option value={selectedCategory}>{selectedCategory.replaceAll("-", " ")}</option>
+            ) : null}
             {MAIN_NAV_CATEGORIES.map((cat) => (
               <option key={cat.id} value={cat.slug}>
                 {cat.name}
@@ -189,7 +222,7 @@ export function AutocompleteSearchBar({
         </div>
 
         {/* Ana Arama Inputu */}
-        <div className="relative flex-1">
+        <div className="relative min-w-0 flex-1">
           <Search className="pointer-events-none absolute left-3.5 top-1/2 size-4 -translate-y-1/2 text-subtle" />
           <input
             ref={inputRef}
@@ -219,11 +252,11 @@ export function AutocompleteSearchBar({
                 }
               }
             }}
-            placeholder="Kelime, ilan no, marka veya kategori ile ara..."
+            placeholder="Marka, model veya ilan no"
             autoComplete="off"
             aria-label="İlan arama"
             className={cn(
-              "w-full h-10 pl-10 pr-10 text-sm text-fg bg-surface border border-border transition-all duration-150 focus:outline-hidden focus:border-primary focus:ring-2 focus:ring-primary/20",
+              "w-full h-11 md:h-10 pl-10 pr-10 text-base md:text-sm text-fg bg-surface border border-border transition-all duration-150 focus:outline-hidden focus:border-primary focus:ring-2 focus:ring-primary/20",
               "rounded-lg lg:rounded-l-none lg:rounded-r-lg",
               isOpen && "ring-2 ring-primary/20 border-primary shadow-xs",
             )}
@@ -246,7 +279,7 @@ export function AutocompleteSearchBar({
         {/* Arama İkon Butonu (Görsel ve Hızlı Tetikleyici) */}
         <button
           type="submit"
-          className="ml-2 hidden sm:flex items-center justify-center h-10 px-4 bg-primary-solid hover:bg-primary-solid/90 text-primary-fg text-sm font-semibold rounded-lg shadow-xs transition-all active:scale-95"
+          className="ml-2 flex items-center justify-center h-10 px-4 bg-primary-solid hover:bg-primary-solid/90 text-primary-fg text-sm font-semibold rounded-lg shadow-xs transition-all active:scale-95"
           aria-label="Ara"
         >
           <span>Ara</span>
@@ -375,8 +408,13 @@ export function AutocompleteSearchBar({
                         key={city}
                         to="/search"
                         search={{
+                          ...buildSearch(current.q ?? ""),
                           city,
-                          ...(selectedCategory !== "all" ? { category: selectedCategory } : {}),
+                          district: undefined,
+                          neighborhood: undefined,
+                          nearLat: undefined,
+                          nearLng: undefined,
+                          maxDistanceKm: undefined,
                         }}
                         onClick={() => {
                           setIsOpen(false);
@@ -470,9 +508,10 @@ export function AutocompleteSearchBar({
 
           {/* 4. Alt Kısım: Detaylı Arama Linki */}
           <div className="p-2 bg-elevated/40 flex items-center justify-between text-xs text-muted px-4 py-2.5">
-            <span>Daha spesifik bir arama mı yapmak istiyorsunuz?</span>
+            <span>Fiyat, konum ve diğer filtreler</span>
             <Link
               to="/search"
+              search={buildSearch(query)}
               onClick={() => setIsOpen(false)}
               className="font-semibold text-primary hover:underline inline-flex items-center gap-1"
             >

@@ -1,4 +1,5 @@
 import { useEffect, useState, type ReactNode } from 'react';
+import { useReducedMotion } from 'react-native-reanimated';
 import { ActivityIndicator, Animated, StyleSheet, View, type DimensionValue, type StyleProp, type ViewStyle } from 'react-native';
 import { CircleAlert, WifiOff, type LucideIcon } from 'lucide-react-native';
 import { Button } from './Button';
@@ -78,8 +79,10 @@ export function Skeleton({
   style?: StyleProp<ViewStyle>;
 }) {
   const { c } = useTheme();
+  const reduceMotion = useReducedMotion();
   const [opacity] = useState(() => new Animated.Value(0.55));
   useEffect(() => {
+    if (reduceMotion) { opacity.setValue(1); return; }
     const loop = Animated.loop(
       Animated.sequence([
         Animated.timing(opacity, { toValue: 1, duration: 700, useNativeDriver: true }),
@@ -88,7 +91,7 @@ export function Skeleton({
     );
     loop.start();
     return () => loop.stop();
-  }, [opacity]);
+  }, [opacity, reduceMotion]);
   return <Animated.View style={[{ width, height, borderRadius: rounded, backgroundColor: c.skeleton, opacity }, style]} />;
 }
 

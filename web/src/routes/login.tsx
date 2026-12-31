@@ -33,6 +33,7 @@ function Login() {
   const { redirect, mode: startMode, error: redirectError, verified } = Route.useSearch();
   const { user } = useCurrentUserState();
   const next = safeRedirect(redirect);
+  const [formError, setFormError] = useState("");
   const [mode, setMode] = useState<"in" | "up">(startMode ?? "in");
   useEffect(() => {
     if (startMode) setMode(startMode);
@@ -56,12 +57,13 @@ function Login() {
 
   async function onEmail(e: React.FormEvent) {
     e.preventDefault();
+    setFormError("");
     if (mode === "up" && !terms) {
-      toast.error("Üyelik sözleşmesini kabul etmeden kayıt olunamaz.");
+      setFormError("Üyelik sözleşmesini kabul etmeden kayıt olunamaz.");
       return;
     }
     if (mode === "up" && name.trim().length < 2) {
-      toast.error("Adınızı ve soyadınızı yazın.");
+      setFormError("Adınızı ve soyadınızı yazın.");
       return;
     }
     setBusy(true);
@@ -78,19 +80,19 @@ function Login() {
       redirected = true;
       window.location.href = next;
     } catch (err) {
-      toast.error(errorText(err, "Giriş başarısız"));
+      setFormError(errorText(err, "Giriş başarısız"));
     } finally {
       if (!redirected) setBusy(false);
     }
   }
 
   return (
-    <div className="mx-auto grid min-h-[70dvh] max-w-md place-items-center px-4 py-12">
-      <div className="w-full rounded-xl border border-border bg-surface p-6 shadow-card sm:p-8">
-        <div className="mb-6 flex items-center gap-3">
-          <LogoMark className="size-10 text-brand" />
+    <div className="mx-auto grid min-h-[70dvh] max-w-lg place-items-center px-4 py-6 sm:py-12">
+      <div className="w-full rounded-2xl border border-border bg-surface p-5 shadow-lift sm:p-9">
+        <div className="mb-6 flex flex-col items-center gap-3 text-center">
+          <LogoMark className="size-16 rounded-2xl bg-elevated p-2 text-brand" />
           <div>
-            <h1 className="text-xl font-semibold tracking-tight">GeldeSat hesabı</h1>
+            <h1 className="text-2xl font-bold tracking-tight">{mode === "up" ? "Hesap oluşturun" : "GeldeSat’a giriş yapın"}</h1>
             <p className="text-sm text-muted">İlan, mesaj ve favori için giriş yapın.</p>
           </div>
         </div>
@@ -127,11 +129,11 @@ function Login() {
           </>
         ) : <div className="mt-6" />}
         <div className="mb-4 flex rounded-lg bg-elevated p-1 text-sm">
-          <button type="button" aria-pressed={mode === "in"} className={`flex-1 rounded-md py-2 ${mode === "in" ? "bg-surface font-medium shadow-card" : "text-muted"}`} onClick={() => setMode("in")}>
-            Giriş
+          <button type="button" aria-pressed={mode === "in"} className={`flex-1 rounded-md py-2 ${mode === "in" ? "bg-surface font-medium shadow-card" : "text-muted"}`} onClick={() => {setFormError(""); setMode("in");}}>
+            Giriş yap
           </button>
-          <button type="button" aria-pressed={mode === "up"} className={`flex-1 rounded-md py-2 ${mode === "up" ? "bg-surface font-medium shadow-card" : "text-muted"}`} onClick={() => setMode("up")}>
-            Kayıt
+          <button type="button" aria-pressed={mode === "up"} className={`flex-1 rounded-md py-2 ${mode === "up" ? "bg-surface font-medium shadow-card" : "text-muted"}`} onClick={() => {setFormError(""); setMode("up");}}>
+            Üye ol
           </button>
         </div>
         <form onSubmit={onEmail} className="space-y-3">
@@ -176,7 +178,7 @@ function Login() {
           </div>
           {mode === "up" ? (
             <div className="flex items-start gap-2 text-xs text-muted">
-              <input id="login-terms" type="checkbox" className="mt-0.5" checked={terms} onChange={(e) => setTerms(e.target.checked)} />
+              <input id="login-terms" aria-label="Üyelik sözleşmesini, gizlilik politikasını ve KVKK aydınlatma metnini okudum, kabul ediyorum" type="checkbox" className="mt-0.5 size-5 shrink-0 accent-primary" checked={terms} onChange={(e) => setTerms(e.target.checked)} />
               <span>
                 <Link to="/sayfa/$slug" params={{ slug: "uyelik" }} className="text-primary hover:underline">
                   Üyelik sözleşmesini
@@ -195,6 +197,7 @@ function Login() {
               </span>
             </div>
           ) : null}
+          {formError && <p role="alert" className="rounded-md bg-danger/10 p-3 text-sm font-medium text-danger">{formError}</p>}
           <Button type="submit" className="w-full" disabled={busy}>
             {busy ? "Gönderiliyor…" : mode === "up" ? "Hesap oluştur" : "Giriş yap"}
           </Button>

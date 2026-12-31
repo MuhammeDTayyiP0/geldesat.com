@@ -202,7 +202,7 @@ function UsersPage() {
                   }}
                   className="cursor-pointer hover:bg-elevated/50 focus-visible:outline-2 focus-visible:outline-primary"
                 >
-                  <Td>
+                  <Td label="Üye">
                     <div className="flex min-w-0 items-center gap-3">
                       <Avatar name={u.display_name} src={u.avatar_url} size={36} />
                       <div className="min-w-0 max-w-[280px]">
@@ -217,13 +217,13 @@ function UsersPage() {
                       </div>
                     </div>
                   </Td>
-                  <Td className="whitespace-nowrap text-xs tabular-nums text-muted">{u.phone ?? "—"}</Td>
-                  <Td className="text-xs text-muted">{u.city ?? "—"}</Td>
-                  <Td className="text-right tabular-nums">
+                  <Td label="Telefon" className="whitespace-nowrap text-xs tabular-nums text-muted">{u.phone ?? "—"}</Td>
+                  <Td label="İl" className="text-xs text-muted">{u.city ?? "—"}</Td>
+                  <Td label="İlan" className="text-right tabular-nums">
                     <span className="font-semibold">{n(u.active_count)}</span>
                     <span className="text-xs text-muted"> / {n(u.listing_count)}</span>
                   </Td>
-                  <Td>
+                  <Td label="Durum">
                     <div className="flex flex-wrap gap-1">
                       {u.banned_at ? (
                         <Pill tone="danger" dot>
@@ -242,9 +242,9 @@ function UsersPage() {
                       {u.providers.includes("google") ? <Pill>Google</Pill> : null}
                     </div>
                   </Td>
-                  <Td className="whitespace-nowrap text-xs text-muted">{dateOnly(u.created_at)}</Td>
-                  <Td className="whitespace-nowrap text-xs text-muted">{relative(u.last_seen_at)}</Td>
-                  <Td onClick={(e) => e.stopPropagation()}>
+                  <Td label="Kayıt" className="whitespace-nowrap text-xs text-muted">{dateOnly(u.created_at)}</Td>
+                  <Td label="Son görülme" className="whitespace-nowrap text-xs text-muted">{relative(u.last_seen_at)}</Td>
+                  <Td label="İşlemler" onClick={(e) => e.stopPropagation()}>
                     <Menu>
                       <MenuItem icon={Eye} onSelect={() => openUser(u.user_id)}>
                         Ayrıntılar ve işlemler

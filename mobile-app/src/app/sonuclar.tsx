@@ -8,7 +8,7 @@ import { ArrowUpDown, Bell, Bookmark, ChevronLeft, LayoutGrid, List, LocateFixed
 import { errorMessage } from '@/api/client';
 import { catalog, savedSearches } from '@/api/endpoints';
 import { keys, queryClient } from '@/api/queries';
-import type { SavedSearchFilters, SortKey } from '@/api/types';
+import type { SavedSearchFilters } from '@/api/types';
 import { useRequireAuth } from '@/auth/useRequireAuth';
 import { ListingGrid } from '@/features/listing/ListingGrid';
 import { FilterSheet } from '@/features/search/FilterSheet';
@@ -16,6 +16,7 @@ import {
   POSTED_WITHIN_OPTIONS,
   SELLER_TYPE_OPTIONS,
   SORTS,
+  filtersFromParams, mapPath, toRouteParams, type Params,
   activeFilterCount,
   toSearchFilters,
   withoutCategory,
@@ -28,94 +29,12 @@ import { Button, Chip, EmptyState, ErrorState, IconButton, Input, ListRow, RowGr
 
 const LIMIT = 24;
 
-type Params = {
-  q?: string;
-  category?: string;
-  city?: string;
-  district?: string;
-  neighborhood?: string;
-  minPrice?: string;
-  maxPrice?: string;
-  minYear?: string;
-  maxYear?: string;
-  minKm?: string;
-  maxKm?: string;
-  minM2?: string;
-  maxM2?: string;
-  attrs?: string;
-  urgent?: string;
-  featured?: string;
-  postedWithin?: string;
-  withPhotos?: string;
-  sellerType?: string;
-  priceDropped?: string;
-  title?: string;
-  sort?: string;
-  nearLat?: string;
-  nearLng?: string;
-  maxDistanceKm?: string;
-};
-
-function parseAttrsParam(raw?: string): Record<string, string[]> {
-  if (!raw) return {};
-  try {
-    const parsed = JSON.parse(raw) as unknown;
-    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {};
-    const out: Record<string, string[]> = {};
-    for (const [k, v] of Object.entries(parsed as Record<string, unknown>)) {
-      if (Array.isArray(v)) {
-        const vals = v.map(String).filter(Boolean);
-        if (vals.length) out[k] = vals;
-      } else if (typeof v === 'string' && v) {
-        out[k] = [v];
-      }
-    }
-    return out;
-  } catch {
-    return {};
-  }
-}
-
-function filtersFromParams(params: Params): FilterState {
-  const postedWithin = POSTED_WITHIN_OPTIONS.some((o) => o.value === params.postedWithin)
-    ? (params.postedWithin as FilterState['postedWithin'])
-    : undefined;
-  const sellerType = SELLER_TYPE_OPTIONS.some((o) => o.value === params.sellerType)
-    ? (params.sellerType as FilterState['sellerType'])
-    : undefined;
-  return {
-    q: params.q,
-    category: params.category,
-    city: params.city,
-    district: params.district,
-    neighborhood: params.neighborhood,
-    minPrice: params.minPrice?.replace(/\D/g, '') || undefined,
-    maxPrice: params.maxPrice?.replace(/\D/g, '') || undefined,
-    minYear: params.minYear?.replace(/\D/g, '') || undefined,
-    maxYear: params.maxYear?.replace(/\D/g, '') || undefined,
-    minKm: params.minKm?.replace(/\D/g, '') || undefined,
-    maxKm: params.maxKm?.replace(/\D/g, '') || undefined,
-    minM2: params.minM2?.replace(/\D/g, '') || undefined,
-    maxM2: params.maxM2?.replace(/\D/g, '') || undefined,
-    urgent: params.urgent === '1',
-    featured: params.featured === '1',
-    postedWithin,
-    withPhotos: params.withPhotos === '1',
-    sellerType,
-    priceDropped: params.priceDropped === '1',
-    nearLat: params.nearLat && Number.isFinite(Number(params.nearLat)) ? Number(params.nearLat) : undefined,
-    nearLng: params.nearLng && Number.isFinite(Number(params.nearLng)) ? Number(params.nearLng) : undefined,
-    maxDistanceKm: params.maxDistanceKm && Number.isFinite(Number(params.maxDistanceKm)) ? Number(params.maxDistanceKm) : undefined,
-    sort: (SORTS.some((s) => s.value === params.sort) ? params.sort : 'date_desc') as SortKey,
-    attrs: parseAttrsParam(params.attrs),
-  };
-}
-
 export default function ResultsScreen() {
   const { c } = useTheme();
   const insets = useSafeAreaInsets();
   const router = useRouter();
   const requireAuth = useRequireAuth();
+  const mapEnabled = useFlag('haritada_ara');
   const kayitliAramalar = useFlag('kayitli_aramalar');
   const params = useLocalSearchParams<Params>();
   const [filters, setFilters] = useState<FilterState>(() => filtersFromParams(params));
@@ -411,7 +330,7 @@ export default function ResultsScreen() {
                 />
               ))
             : null}
-          <Chip icon={MapPin} label="Harita" onPress={() => router.push('/harita' as Href)} />
+          <Chip icon={MapPin} label="Harita" onPress={() => router.push(mapPath(mapEnabled ? toRouteParams(filters) : {}) as Href)} />
           {kayitliAramalar ? <Chip icon={Bookmark} label="Aramayı kaydet" onPress={openSaveSheet} /> : null}
           {filters.category ? (
             <Chip

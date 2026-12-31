@@ -191,3 +191,29 @@ export function uniqueById<T extends { id: string }>(items: T[]): T[] {
   const seen = new Set<string>();
   return items.filter((item) => !seen.has(item.id) && Boolean(seen.add(item.id)));
 }
+
+/** Category-specific highlights for cards, picked like the site does. */
+export function listingHighlights(attrs: Record<string, string | number> | null | undefined): string[] {
+  const out: string[] = [];
+  if (!attrs) return out;
+  const pick = (keys: string[], suffix = '') => {
+    for (const key of keys) {
+      const value = String(attrs[key] ?? '').trim();
+      if (value && out.length < 3) {
+        const quantity = suffix && /^\d+$/.test(value) ? formatNumber(Number(value)) : value;
+        out.push(quantity.toLowerCase().endsWith(suffix.trim()) ? quantity : quantity + suffix);
+        return;
+      }
+    }
+  };
+  pick(['Yıl', 'Model Yılı']);
+  pick(['KM', 'Kilometre'], ' km');
+  pick(['Yakıt', 'Yakıt Tipi']);
+  pick(['m²', 'm² (Net)', 'm² (Brüt)'], ' m²');
+  pick(['Oda Sayısı']);
+  pick(['Bulunduğu Kat', 'Kat']);
+  pick(['Marka']);
+  pick(['Model']);
+  pick(['Dahili Hafıza', 'Depolama Kapasitesi', 'Kapasite', 'Durumu']);
+  return out;
+}

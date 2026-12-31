@@ -3,7 +3,7 @@ import { createFileRoute, Link, notFound } from "@tanstack/react-router";
 import { getLegal } from "@/lib/server/catalog";
 import { slugify } from "@/lib/utils";
 import { NotFound } from "@/components/common/NotFound";
-import { jsonLd } from "@/lib/seo";
+import { DEFAULT_OG_IMAGE, jsonLd } from "@/lib/seo";
 
 export const Route = createFileRoute("/sayfa/$slug")({
   loader: async ({ params }) => {
@@ -46,11 +46,11 @@ export const Route = createFileRoute("/sayfa/$slug")({
         { property: "og:url", content: pageUrl },
         { property: "og:title", content: title },
         { property: "og:description", content: desc },
-        { property: "og:image", content: `${BASE}/og.jpg` },
+        { property: "og:image", content: DEFAULT_OG_IMAGE },
         { name: "twitter:card", content: "summary_large_image" },
         { name: "twitter:title", content: title },
         { name: "twitter:description", content: desc },
-        { name: "twitter:image", content: `${BASE}/og.jpg` },
+        { name: "twitter:image", content: DEFAULT_OG_IMAGE },
       ],
       links: [{ rel: "canonical", href: pageUrl }],
       scripts: [

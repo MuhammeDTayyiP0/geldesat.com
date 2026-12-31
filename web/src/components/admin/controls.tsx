@@ -507,7 +507,7 @@ export function BulkBar({ count, onClear, children }: { count: number; onClear: 
     <div className="sticky bottom-4 z-30 mx-auto mt-4 flex w-fit max-w-full flex-wrap items-center gap-2 rounded-2xl border border-white/15 bg-[#1a2232] px-3 py-2 text-sm text-white shadow-2xl ring-1 ring-black/20">
       <span className="px-1 font-semibold tabular-nums">{n(count)} seçili</span>
       <span className="h-5 w-px bg-white/20" />
-      <div className="flex flex-wrap items-center gap-1">{children}</div>
+      <div className="flex max-w-full flex-nowrap items-center gap-1 overflow-x-auto py-1 [&>button]:shrink-0 md:flex-wrap">{children}</div>
       <button type="button" onClick={onClear} className="ml-1 rounded-lg p-1.5 text-white/70 hover:bg-white/10 hover:text-white" aria-label="Seçimi temizle">
         <X className="size-4" />
       </button>
@@ -522,7 +522,7 @@ export function BulkButton({ children, onClick, danger, disabled }: { children: 
       disabled={disabled}
       onClick={onClick}
       className={cn(
-        "inline-flex h-8 items-center gap-1.5 rounded-lg px-2.5 text-xs font-semibold transition-colors disabled:cursor-not-allowed disabled:opacity-40",
+        "inline-flex h-10 md:h-8 items-center gap-1.5 rounded-lg px-2.5 text-xs font-semibold transition-colors disabled:cursor-not-allowed disabled:opacity-40",
         danger ? "text-red-300 hover:bg-red-500/20" : "hover:bg-white/10",
       )}
     >
@@ -536,18 +536,18 @@ export function BulkButton({ children, onClick, danger, disabled }: { children: 
 export function Table({ children, className }: { children: ReactNode; className?: string }) {
   return (
     <div className={cn("overflow-x-auto", className)}>
-      <table className="w-full min-w-[720px] border-collapse text-left text-sm">{children}</table>
+      <table className="admin-records w-full border-collapse text-left text-sm md:min-w-[720px]">{children}</table>
     </div>
   );
 }
 
 export function Th({ children, className }: { children?: ReactNode; className?: string }) {
-  return <th className={cn("whitespace-nowrap border-b border-border bg-elevated/50 px-3 py-2.5 text-[11px] font-semibold uppercase tracking-wide text-muted first:pl-4 last:pr-4", className)}>{children}</th>;
+  return <th className={cn("whitespace-nowrap border-b border-border bg-elevated/50 px-3 py-2.5 text-xs font-semibold text-muted first:pl-4 last:pr-4", className)}>{children}</th>;
 }
 
-export function Td({ children, className, onClick }: { children?: ReactNode; className?: string; onClick?: (e: React.MouseEvent) => void }) {
+export function Td({ children, label, className, onClick }: { label: string; children?: ReactNode; className?: string; onClick?: (e: React.MouseEvent) => void }) {
   return (
-    <td onClick={onClick} className={cn("border-b border-border px-3 py-2.5 align-middle first:pl-4 last:pr-4", className)}>
+    <td data-label={label} onClick={onClick} className={cn("border-b border-border px-3 py-2.5 align-middle first:pl-4 last:pr-4", className)}>
       {children}
     </td>
   );

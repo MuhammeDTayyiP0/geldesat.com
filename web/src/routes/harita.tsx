@@ -1,5 +1,5 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { ImageIcon, Loader2, MapPin, Search, X } from "lucide-react";
 import { listCategoryRoots, mapCityCounts, mapListingsInBounds } from "@/lib/server/catalog";
 import type { ListingCard } from "@/lib/server/helpers";
@@ -9,9 +9,11 @@ import { Button, buttonVariants } from "@/components/ui/button";
 import { Input, Select } from "@/components/ui/input";
 import { useFlag } from "@/lib/use-flag";
 import { photoSrc } from "@/lib/images";
+import { normalizeFilterRanges, parseSearch, toFilters, type CatalogSearch } from "@/lib/search-params";
 import { formatPrice } from "@/lib/utils";
 
 export const Route = createFileRoute("/harita")({
+  validateSearch: parseSearch,
   loader: async () => {
     const [cities, { roots: categories }] = await Promise.all([mapCityCounts(), listCategoryRoots()]);
     return { cities, categories };
@@ -30,27 +32,47 @@ export const Route = createFileRoute("/harita")({
   component: MapPage,
 });
 
-function parsePrice(raw: string): number | undefined {
-  const trimmed = raw.trim();
-  if (!trimmed) return undefined;
-  const n = Number(trimmed);
-  return Number.isFinite(n) && n >= 0 ? n : undefined;
+function MapPage() {
+  const search = Route.useSearch();
+  return <MapResults key={JSON.stringify(search)} search={search} />;
 }
 
-function MapPage() {
+function MapResults({ search }: { search: CatalogSearch }) {
   const { cities, categories } = Route.useLoaderData();
   const haritadaAra = useFlag("haritada_ara");
 
-  const [q, setQ] = useState("");
-  const [category, setCategory] = useState("");
-  const [minPrice, setMinPrice] = useState("");
-  const [maxPrice, setMaxPrice] = useState("");
+  const [extra, setExtra] = useState<CatalogSearch>(search);
+  const [q, setQ] = useState(search.q ?? "");
+  const [category, setCategory] = useState(search.category ?? "");
+  const [minPrice, setMinPrice] = useState(search.minPrice ?? "");
+  const [maxPrice, setMaxPrice] = useState(search.maxPrice ?? "");
+  const [failed, setFailed] = useState(false);
+  const [retry, setRetry] = useState(0);
+  const active = useMemo(
+    () =>
+      normalizeFilterRanges({
+        ...extra,
+        q: q.trim() || undefined,
+        category: category || undefined,
+        minPrice: minPrice || undefined,
+        maxPrice: maxPrice || undefined,
+        page: undefined,
+      }),
+    [extra, q, category, minPrice, maxPrice],
+  );
+  const filters = useMemo(() => toFilters(active), [active]);
+  const region = [extra.neighborhood, extra.district, extra.city].filter(Boolean).join(", ");
+  const other = Object.entries(extra).filter(
+    ([k, v]) =>
+      v &&
+      !["q", "category", "minPrice", "maxPrice", "page", "sort", "city", "district", "neighborhood", "nearLng"].includes(k),
+  ).length;
   const [bounds, setBounds] = useState<MapBounds | null>(null);
   const [pins, setPins] = useState<ListingCard[] | undefined>(undefined);
   const [selectedPin, setSelectedPin] = useState<ListingCard | null>(null);
   const [loadingPins, setLoadingPins] = useState(false);
 
-  const hasActiveFilter = Boolean(q.trim() || category || minPrice.trim() || maxPrice.trim());
+  const hasActiveFilter = Boolean(region || other || q.trim() || category || minPrice.trim() || maxPrice.trim());
   const isPinMode = haritadaAra && bounds !== null && (bounds.zoom >= 8 || hasActiveFilter);
 
   const handleBoundsChange = useCallback((next: MapBounds) => {
@@ -58,6 +80,7 @@ function MapPage() {
   }, []);
 
   useEffect(() => {
+    setFailed(false);
     if (!isPinMode || !bounds) {
       setPins(undefined);
       setSelectedPin(null);
@@ -68,18 +91,13 @@ function MapPage() {
     let cancelled = false;
     setLoadingPins(true);
     const timer = window.setTimeout(() => {
-      const minP = parsePrice(minPrice);
-      const maxP = parsePrice(maxPrice);
       mapListingsInBounds({
         data: {
+          ...filters,
           north: bounds.north,
           south: bounds.south,
           east: bounds.east,
           west: bounds.west,
-          category: category || undefined,
-          minPrice: minP,
-          maxPrice: maxP && maxP > 0 ? maxP : undefined,
-          q: q.trim() || undefined,
         },
       })
         .then((nextPins) => {
@@ -88,7 +106,11 @@ function MapPage() {
           setSelectedPin((prev) => (prev ? (nextPins.find((p) => p.id === prev.id) ?? null) : null));
         })
         .catch(() => {
-          if (!cancelled) setPins([]);
+          if (!cancelled) {
+            setFailed(true);
+            setPins([]);
+            setSelectedPin(null);
+          }
         })
         .finally(() => {
           if (!cancelled) setLoadingPins(false);
@@ -99,9 +121,10 @@ function MapPage() {
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, [isPinMode, bounds, q, category, minPrice, maxPrice]);
+  }, [isPinMode, bounds, filters, retry]);
 
   function clearFilters() {
+    setExtra({});
     setQ("");
     setCategory("");
     setMinPrice("");
@@ -109,7 +132,7 @@ function MapPage() {
   }
 
   return (
-    <div className="mx-auto max-w-6xl px-4 py-10">
+    <div className="mx-auto max-w-6xl px-4 py-5">
       <h1 className="text-xl font-semibold tracking-tight">Harita</h1>
       <p className="mt-2 text-sm text-muted">
         {haritadaAra
@@ -132,11 +155,26 @@ function MapPage() {
             </div>
             <Select
               value={category}
-              onChange={(e) => setCategory(e.target.value)}
+              onChange={(e) => {
+                setCategory(e.target.value);
+                setExtra({
+                  ...extra,
+                  attrs: undefined,
+                  minYear: undefined,
+                  maxYear: undefined,
+                  minKm: undefined,
+                  maxKm: undefined,
+                  minM2: undefined,
+                  maxM2: undefined,
+                });
+              }}
               aria-label="Kategori"
               className="h-10"
             >
               <option value="">Tüm kategoriler</option>
+              {category && !categories.some((cat) => cat.slug === category) ? (
+                <option value={category}>{category.replaceAll("-", " ")}</option>
+              ) : null}
               {categories.map((cat) => (
                 <option key={cat.id} value={cat.slug}>
                   {cat.name}
@@ -149,7 +187,7 @@ function MapPage() {
               inputMode="numeric"
               value={minPrice}
               onChange={(e) => setMinPrice(e.target.value)}
-              placeholder="Min TL"
+              placeholder="En az ₺"
               aria-label="En az fiyat"
               className="h-10"
             />
@@ -159,7 +197,7 @@ function MapPage() {
               inputMode="numeric"
               value={maxPrice}
               onChange={(e) => setMaxPrice(e.target.value)}
-              placeholder="Max TL"
+              placeholder="En çok ₺"
               aria-label="En çok fiyat"
               className="h-10"
             />
@@ -169,9 +207,18 @@ function MapPage() {
               </Button>
             ) : null}
           </div>
-          <div className="mt-2 flex items-center justify-between text-xs text-muted">
+          <div className="mt-3 flex flex-wrap items-center justify-between gap-2 text-sm text-muted" aria-live="polite">
+            {region || other ? (
+              <span className="font-semibold text-fg">
+                {[region, other ? `${other} ek filtre` : ""].filter(Boolean).join(" · ")}
+              </span>
+            ) : null}
             <span className="inline-flex items-center gap-1.5">
-              {loadingPins ? (
+              {failed ? (
+                <button type="button" className="font-medium text-danger underline" onClick={() => setRetry((n) => n + 1)}>
+                  İlanlar yüklenemedi. Tekrar dene
+                </button>
+              ) : loadingPins ? (
                 <>
                   <Loader2 className="size-3.5 animate-spin text-primary" />
                   İlanlar yükleniyor…
@@ -179,9 +226,12 @@ function MapPage() {
               ) : isPinMode ? (
                 `${pins?.length ?? 0} ilan haritada gösteriliyor`
               ) : (
-                "İlan pinlerini görmek için haritayı yakınlaştırın (zoom ≥ 8) veya filtre seçin."
+                "İlanları görmek için yakınlaştırın veya filtre seçin."
               )}
             </span>
+            <Link to="/search" search={active} className="font-semibold text-primary">
+              Listede göster
+            </Link>
           </div>
         </div>
       ) : null}
@@ -189,7 +239,14 @@ function MapPage() {
       <div className="mt-4 overflow-hidden rounded-xl border border-border bg-surface">
         <CityMap
           cities={cities}
-          pins={isPinMode ? pins : undefined}
+          key={JSON.stringify([haritadaAra, search.city, search.nearLat, search.nearLng])}
+          initialCity={haritadaAra ? search.city : undefined}
+          origin={
+            haritadaAra && filters.nearLat != null && filters.nearLng != null
+              ? { lat: filters.nearLat, lng: filters.nearLng }
+              : undefined
+          }
+          pins={isPinMode ? (pins ?? []) : undefined}
           selectedPinId={selectedPin?.id}
           onBoundsChange={haritadaAra ? handleBoundsChange : undefined}
           onPinSelect={haritadaAra ? setSelectedPin : undefined}
@@ -200,11 +257,7 @@ function MapPage() {
         <div className="mt-3 flex items-center gap-3 rounded-xl border border-border bg-surface p-3 shadow-card sm:gap-4">
           <div className="relative size-20 shrink-0 overflow-hidden rounded-lg bg-elevated sm:size-24">
             {selectedPin.images[0] ? (
-              <img
-                src={photoSrc(selectedPin.images[0], 240)}
-                alt={selectedPin.title}
-                className="size-full object-cover"
-              />
+              <img src={photoSrc(selectedPin.images[0], 240)} alt={selectedPin.title} className="size-full object-cover" />
             ) : (
               <div className="grid size-full place-items-center text-subtle">
                 <ImageIcon className="size-6" />
@@ -224,11 +277,7 @@ function MapPage() {
             </p>
           </div>
           <div className="flex shrink-0 items-center gap-2">
-            <Link
-              to="/ilan/$slug"
-              params={{ slug: selectedPin.slug }}
-              className={buttonVariants({ size: "sm" })}
-            >
+            <Link to="/ilan/$slug" params={{ slug: selectedPin.slug }} className={buttonVariants({ size: "sm" })}>
               İlanı gör
             </Link>
             <button
@@ -243,11 +292,16 @@ function MapPage() {
         </div>
       ) : null}
 
-      <h2 className="mt-10 font-display text-xl font-semibold">İllere göre</h2>
+      <h2 className="mt-10 font-display text-xl font-semibold">İllere göre tüm ilanlar</h2>
       {cities.length ? null : <p className="mt-4 text-sm text-muted">Henüz yayında ilan yok.</p>}
       <div className="mt-4 grid grid-cols-2 gap-2 md:grid-cols-4">
         {cities.map(({ city, n }) => (
-          <Link key={city} to="/search" search={{ city }} className="rounded-xl border border-border bg-surface px-3 py-3 text-sm transition-[box-shadow,border-color] duration-150 hover:shadow-lift">
+          <Link
+            key={city}
+            to="/search"
+            search={{ city }}
+            className="rounded-xl border border-border bg-surface px-3 py-3 text-sm transition-[box-shadow,border-color] duration-150 hover:shadow-lift"
+          >
             <span className="font-medium">{city}</span>
             <span className="ml-2 text-muted">{n}</span>
           </Link>

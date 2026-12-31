@@ -41,6 +41,8 @@ export interface NavbarProps {
 }
 
 export function Navbar({ className }: NavbarProps) {
+  const path = useRouterState({select: (s) => s.location.pathname});
+  const hasSearch = path === "/" || path === "/search";
   const { user, isPending } = useCurrentUserState();
   const { messages: msgUnread, notifications: noteUnread } = useUnread();
   const [admin, setAdmin] = useState(false);
@@ -181,7 +183,7 @@ export function Navbar({ className }: NavbarProps) {
           KATMAN 1: ÜST KATMAN (Logo, Arama, Mesajlar, Favoriler, Profil, İlan Ver)
           ========================================================================= */}
       <div className="relative z-20 border-b border-border bg-surface/95 backdrop-blur-md">
-        <div className="mx-auto flex h-16 max-w-7xl items-center justify-between gap-3 px-4 sm:px-6">
+        <div className="mx-auto flex h-16 max-w-6xl items-center justify-between gap-3 px-4">
           {/* Sol: Hamburger Butonu (Mobil) + Logo */}
           <div className="flex items-center gap-2 sm:gap-3">
             <button
@@ -204,7 +206,7 @@ export function Navbar({ className }: NavbarProps) {
           </div>
 
           {/* Orta: Arama Çubuğu (Masaüstünde Geniş Autocomplete, Mobilde Buton) */}
-          <div className="hidden md:flex flex-1 max-w-2xl mx-4">
+          <div className="hidden min-w-0 md:flex flex-1 max-w-2xl lg:mx-4">
             <AutocompleteSearchBar initialQuery={currentQuery} />
           </div>
 
@@ -216,6 +218,7 @@ export function Navbar({ className }: NavbarProps) {
               onClick={() => setMobileSearchOpen((prev) => !prev)}
               className={cn(
                 "grid size-10 place-items-center rounded-lg text-muted hover:bg-elevated hover:text-fg md:hidden transition-colors",
+                hasSearch && "hidden",
                 mobileSearchOpen && "bg-elevated text-primary",
               )}
               aria-label="Arama Yap"
@@ -324,7 +327,7 @@ export function Navbar({ className }: NavbarProps) {
         </div>
 
         {/* Mobilde Arama Çubuğu Açıldığında Gösterilen Panel */}
-        {mobileSearchOpen && (
+        {!hasSearch && mobileSearchOpen && (
           <div className="p-3 border-t border-border bg-surface md:hidden animate-in fade-in-50 duration-150">
             <AutocompleteSearchBar initialQuery={currentQuery} onSearchSubmit={() => setMobileSearchOpen(false)} />
           </div>
@@ -338,9 +341,9 @@ export function Navbar({ className }: NavbarProps) {
         aria-label="Ana kategoriler"
         onMouseLeave={handleStripMouseLeave}
         onPointerEnter={() => void loadMegaMenu()}
-        className="relative z-10 hidden md:block border-b border-border/80 bg-surface/98 backdrop-blur-md"
+        className={cn("relative z-10 hidden border-b border-border/80 bg-surface/98 backdrop-blur-md",path !== "/" && "md:block")}
       >
-        <div className="mx-auto flex h-11 max-w-7xl items-center px-4 sm:px-6">
+        <div className="mx-auto flex h-11 max-w-6xl items-center px-4">
           {/* 1. "Tüm Kategoriler" Butonu */}
           <div
             onPointerEnter={(e) => {

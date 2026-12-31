@@ -398,10 +398,10 @@ function ListingRow({
       }}
       className={selected ? "cursor-pointer bg-primary/5 focus-visible:outline-2 focus-visible:outline-primary" : "cursor-pointer hover:bg-elevated/50 focus-visible:outline-2 focus-visible:outline-primary"}
     >
-      <Td>
+      <Td label="Seç">
         <Checkbox label="Seç" checked={selected} onChange={onSelect} />
       </Td>
-      <Td>
+      <Td label="İlan">
         <div className="flex min-w-0 items-center gap-3">
           <Thumb src={r.cover ? photoSrc(r.cover, 240) : null} className="size-12" />
           <div className="min-w-0 max-w-[340px]">
@@ -414,14 +414,14 @@ function ListingRow({
           </div>
         </div>
       </Td>
-      <Td className="max-w-[180px]">
+      <Td label="Kategori" className="max-w-[180px]">
         <span className="block truncate text-xs text-muted" title={r.category_name}>
           {r.category_name}
         </span>
         <span className="block truncate text-xs text-subtle">{[r.city, r.district].filter(Boolean).join(" / ")}</span>
       </Td>
-      <Td className="whitespace-nowrap text-right font-semibold tabular-nums">{money(r.price, r.currency)}</Td>
-      <Td>
+      <Td label="Fiyat" className="whitespace-nowrap text-right font-semibold tabular-nums">{money(r.price, r.currency)}</Td>
+      <Td label="Satıcı">
         <button
           type="button"
           onClick={(e) => {
@@ -436,7 +436,7 @@ function ListingRow({
         {r.store_name ? <span className="block truncate text-[11px] text-violet">{r.store_name}</span> : null}
         {r.seller_banned ? <span className="block text-[11px] font-semibold text-danger">askıda</span> : null}
       </Td>
-      <Td>
+      <Td label="Durum">
         <div className="flex flex-col items-start gap-1">
           <Pill tone={st.tone} dot>
             {st.label}
@@ -444,13 +444,13 @@ function ListingRow({
           {featured ? <Pill tone="violet">Vitrin</Pill> : null}
         </div>
       </Td>
-      <Td className="whitespace-nowrap text-xs text-muted">
+      <Td label="Tarih" className="whitespace-nowrap text-xs text-muted">
         <span className="block" title="Oluşturulma">
           {dateOnly(r.created_at)}
         </span>
         {r.expires_at ? <span className="block text-subtle">bitiş {relative(r.expires_at)}</span> : null}
       </Td>
-      <Td onClick={(e) => e.stopPropagation()}>
+      <Td label="İşlemler" onClick={(e) => e.stopPropagation()}>
         <Menu>
           <MenuItem icon={Eye} onSelect={onOpen}>
             Ayrıntılar

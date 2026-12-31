@@ -6,11 +6,27 @@ import type { Listing } from '@/api/types';
 import { toggleCompare, useCompareList } from '@/lib/compare';
 import { mediaUrl } from '@/lib/config';
 import { useFlag } from '@/lib/flags';
-import { formatNumber, formatPrice, timeAgo } from '@/lib/format';
+import { listingHighlights, isListingFeatured, formatPrice, timeAgo } from '@/lib/format';
 import { Badge, Text, radius, space, toast, useTheme } from '@/ui';
 
-type CardListing = Pick<Listing, 'id' | 'title' | 'price' | 'currency' | 'images' | 'city' | 'district' | 'created_at' | 'attrs'> &
-  Partial<Pick<Listing, 'boosts' | 'category_name' | 'featured_until' | 'user_id' | 'store_name' | 'status' | 'expires_at' | 'previous_price' | 'distance_km'>>;
+type CardListing = Pick<
+  Listing,
+  'id' | 'title' | 'price' | 'currency' | 'images' | 'city' | 'district' | 'created_at' | 'attrs'
+> &
+  Partial<
+    Pick<
+      Listing,
+      | 'boosts'
+      | 'category_name'
+      | 'featured_until'
+      | 'user_id'
+      | 'store_name'
+      | 'status'
+      | 'expires_at'
+      | 'previous_price'
+      | 'distance_km'
+    >
+  >;
 
 type Props = {
   listing: CardListing;
@@ -22,43 +38,24 @@ type Props = {
   statusLabel?: string | null;
 };
 
-/** Up to two highlight attributes (year, km, m², rooms) shown under the title. */
-function highlights(attrs: Record<string, string | number>): string[] {
-  const out: string[] = [];
-  const pick = (keys: string[], suffix = '') => {
-    for (const key of keys) {
-      const v = attrs[key];
-      if (v !== undefined && v !== '' && out.length < 2) {
-        out.push(typeof v === 'number' && key !== 'Yıl' ? `${formatNumber(v)}${suffix}` : `${v}${suffix}`);
-        return;
-      }
-    }
-  };
-  // Attribute values are keyed by attribute name, as the site stores them.
-  pick(['Yıl']);
-  pick(['KM'], ' km');
-  pick(['m²', 'm² (Net)', 'm² (Brüt)'], ' m²');
-  pick(['Oda Sayısı']);
-  return out;
-}
-
-/** Showcase listing: admins feature it with featured_until (the VITRIN boost is kept for paid doping). */
-function isFeatured(listing: Pick<Listing, 'boosts' | 'featured_until'>): boolean {
-  if (listing.boosts?.includes('VITRIN')) return true;
-  return !!listing.featured_until && new Date(listing.featured_until).getTime() > Date.now();
-}
-
-export const ListingCard = memo(function ListingCard({ listing, onPress, favorite, onFavorite, layout = 'grid', statusLabel }: Props) {
+export const ListingCard = memo(function ListingCard({
+  listing,
+  onPress,
+  favorite,
+  onFavorite,
+  layout = 'grid',
+  statusLabel,
+}: Props) {
   const { c } = useTheme();
   const compareOn = useFlag('ilan_karsilastirma');
   const compareList = useCompareList();
   const inCompare = compareOn && compareList.some((x) => x.id === listing.id);
   const cover = mediaUrl(listing.images[0], layout === 'row' ? 240 : 480);
   const urgent = listing.boosts?.includes('ACIL');
-  const featured = isFeatured(listing);
+  const featured = isListingFeatured(listing);
   const bold = listing.boosts?.includes('KALIN');
   const place = [listing.district, listing.city].filter(Boolean).join(', ');
-  const extra = highlights(listing.attrs ?? {});
+  const extra = listingHighlights(listing.attrs);
   const prevPrice = listing.previous_price && listing.previous_price > listing.price ? listing.previous_price : null;
   const dropPct = prevPrice ? Math.round(((prevPrice - listing.price) / prevPrice) * 100) : 0;
 
@@ -86,8 +83,8 @@ export const ListingCard = memo(function ListingCard({ listing, onPress, favorit
       )}
       {urgent || featured ? (
         <View style={styles.badges}>
-          {urgent ? <Badge label="ACİL" tone="urgent" /> : null}
-          {featured && layout !== 'row' ? <Badge label="VİTRİN" tone="primary" /> : null}
+          {!statusLabel && urgent ? <Badge label="ACİL" tone="urgent" /> : null}
+          {!statusLabel && !urgent && featured && layout !== 'row' ? <Badge label="VİTRİN" tone="primary" /> : null}
         </View>
       ) : null}
       {statusLabel ? (
@@ -95,10 +92,10 @@ export const ListingCard = memo(function ListingCard({ listing, onPress, favorit
           <Badge label={statusLabel} tone="warn" />
         </View>
       ) : null}
-      {listing.images.length > 1 ? (
-        <View style={styles.photoCount}>
+      {!statusLabel && listing.images.length > 1 ? (
+        <View style={[styles.photoCount, { backgroundColor: c.photoOverlay }]}>
           <Images size={11} color="#ffffff" />
-          <Text variant="small" style={styles.photoCountText}>
+          <Text variant="small" style={[styles.photoCountText, { color: c.photoText }]}>
             1/{listing.images.length}
           </Text>
         </View>
@@ -114,33 +111,36 @@ export const ListingCard = memo(function ListingCard({ listing, onPress, favorit
       accessibilityState={{ selected: !!favorite }}
       hitSlop={5}
       onPress={() => onFavorite(listing)}
-      style={[styles.heart, layout === 'row' && styles.heartRow]}
+      style={[styles.heart, { backgroundColor: c.surface }]}
     >
-      <Heart size={18} color={favorite ? '#f04438' : '#ffffff'} fill={favorite ? '#f04438' : 'rgba(0,0,0,0.25)'} strokeWidth={2.2} />
+      <Heart size={19} color={favorite ? c.danger : c.brand} fill={favorite ? c.danger : 'transparent'} strokeWidth={2.2} />
     </Pressable>
   ) : null;
 
-  const compareBtn = compareOn ? (
-    <Pressable
-      accessibilityRole="button"
-      accessibilityLabel={inCompare ? `${listing.title}: karşılaştırmadan çıkar` : `${listing.title}: karşılaştır`}
-      accessibilityState={{ selected: inCompare }}
-      hitSlop={4}
-      onPress={onCompare}
-      style={[
-        styles.compareBtn,
-        layout === 'row' && styles.compareBtnRow,
-        { backgroundColor: inCompare ? c.primarySolid : 'rgba(13,17,23,0.45)' },
-      ]}
-    >
-      <Scale size={14} color="#ffffff" />
-    </Pressable>
-  ) : null;
+  const compareBtn =
+    compareOn && !statusLabel ? (
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={inCompare ? `${listing.title}: karşılaştırmadan çıkar` : `${listing.title}: karşılaştır`}
+        accessibilityState={{ selected: inCompare }}
+        hitSlop={4}
+        onPress={onCompare}
+        style={[styles.compareBtn, { backgroundColor: inCompare ? c.primarySolid : c.photoOverlay }]}
+      >
+        <Scale size={16} color={c.photoText} />
+      </Pressable>
+    ) : null;
 
   const body = (
     <View style={layout === 'row' ? styles.rowBody : styles.body}>
       <View style={styles.priceRow}>
-        <Text variant="bodyStrong" style={[styles.price, { color: c.primary }]} numberOfLines={1}>
+        <Text
+          variant="bodyStrong"
+          style={[styles.price, { color: c.primary }]}
+          numberOfLines={1}
+          adjustsFontSizeToFit
+          minimumFontScale={0.76}
+        >
           {formatPrice(listing.price, listing.currency)}
         </Text>
         {prevPrice ? (
@@ -162,7 +162,7 @@ export const ListingCard = memo(function ListingCard({ listing, onPress, favorit
         {listing.title}
       </Text>
       {extra.length ? (
-        <Text variant="small" tone="muted" numberOfLines={1}>
+        <Text variant="small" tone="muted" numberOfLines={2}>
           {extra.join(' · ')}
         </Text>
       ) : null}
@@ -179,17 +179,21 @@ export const ListingCard = memo(function ListingCard({ listing, onPress, favorit
         <Text variant="small" tone="subtle" numberOfLines={1} style={styles.flex}>
           {place || listing.category_name || ''}
         </Text>
-        {listing.distance_km != null ? (
-          <Text variant="small" tone="muted" style={styles.distText}>
-            {listing.distance_km < 1 ? '<1' : listing.distance_km} km
-          </Text>
-        ) : null}
-        {layout !== 'rail' ? (
-          <Text variant="small" tone="subtle">
-            {timeAgo(listing.created_at)}
-          </Text>
-        ) : null}
       </View>
+      {listing.distance_km != null || layout !== 'rail' ? (
+        <View style={styles.foot}>
+          {listing.distance_km != null ? (
+            <Text variant="small" tone="muted" style={styles.distText}>
+              {listing.distance_km < 1 ? '<1' : listing.distance_km} km
+            </Text>
+          ) : null}
+          {layout !== 'rail' ? (
+            <Text variant="small" tone="subtle">
+              {timeAgo(listing.created_at)}
+            </Text>
+          ) : null}
+        </View>
+      ) : null}
     </View>
   );
 
@@ -212,8 +216,10 @@ export const ListingCard = memo(function ListingCard({ listing, onPress, favorit
         {image}
         {body}
       </Pressable>
-      {compareBtn}
-      {heart}
+      <View pointerEvents="box-none" style={[styles.controls, layout === 'row' ? styles.rowControls : styles.image]}>
+        {compareBtn}
+        {heart}
+      </View>
     </View>
   );
 });
@@ -221,11 +227,11 @@ export const ListingCard = memo(function ListingCard({ listing, onPress, favorit
 const styles = StyleSheet.create({
   flex: { flex: 1 },
   card: { flex: 1, borderRadius: radius.lg, borderWidth: StyleSheet.hairlineWidth, overflow: 'hidden' },
-  rail: { width: 168, flex: 0 },
+  rail: { width: 176, flex: 0 },
   image: { width: '100%', aspectRatio: 4 / 3 },
   noImage: { flex: 1, alignItems: 'center', justifyContent: 'center' },
   badges: { position: 'absolute', left: space.sm, top: space.sm, flexDirection: 'row', gap: space.xs },
-  statusBadge: { position: 'absolute', left: space.sm, bottom: space.sm },
+  statusBadge: { position: 'absolute', left: space.sm, right: space.sm, bottom: space.sm },
   photoCount: {
     position: 'absolute',
     right: space.sm,
@@ -236,32 +242,32 @@ const styles = StyleSheet.create({
     paddingHorizontal: 6,
     paddingVertical: 2,
     borderRadius: radius.pill,
-    backgroundColor: 'rgba(13,17,23,0.68)',
   },
-  photoCountText: { color: '#ffffff', fontSize: 10, lineHeight: 13, fontWeight: '600' },
+  photoCountText: { fontSize: 11, lineHeight: 13, fontWeight: '600' },
   inactiveCard: { opacity: 0.72 },
   storeRow: { flexDirection: 'row', alignItems: 'center', gap: 4, marginTop: 1 },
   heart: {
     position: 'absolute',
     right: space.xs,
     top: space.xs,
-    width: 34,
-    height: 34,
+    width: 36,
+    height: 36,
+    borderRadius: radius.pill,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  heartRow: { right: undefined, left: 128 - 34 - space.xs },
+  controls: { position: 'absolute', top: 0, left: 0 },
+  rowControls: { width: 128, bottom: 0 },
   compareBtn: {
     position: 'absolute',
-    right: 34 + space.xs + 4,
-    top: space.xs + 3,
-    width: 28,
-    height: 28,
-    borderRadius: 14,
+    left: space.xs,
+    bottom: space.xs,
+    width: 36,
+    height: 36,
+    borderRadius: radius.pill,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  compareBtnRow: { right: undefined, left: 128 - 34 - space.xs - 32 },
   priceRow: { flexDirection: 'row', alignItems: 'baseline', flexWrap: 'wrap', gap: 5 },
   oldPrice: { textDecorationLine: 'line-through', fontSize: 11 },
   dropPill: { paddingHorizontal: 5, paddingVertical: 1, borderRadius: radius.sm },
@@ -270,9 +276,10 @@ const styles = StyleSheet.create({
   flexCol: { flex: 1 },
   rowInner: { flex: 1, flexDirection: 'row' },
   body: { padding: space.sm + 2, gap: 3 },
-  price: { fontSize: 16 },
-  title: { minHeight: 36 },
+  price: { fontSize: 18, lineHeight: 24, maxWidth: '100%', fontWeight: '700', fontVariant: ['tabular-nums'] },
+  title: { minHeight: 38, fontSize: 14, lineHeight: 19, fontWeight: '500' },
   bold: { fontWeight: '700' },
+  foot: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: space.xs },
   meta: { flexDirection: 'row', alignItems: 'center', gap: 3, marginTop: 2 },
   row: {
     flexDirection: 'row',

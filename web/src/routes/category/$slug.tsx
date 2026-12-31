@@ -1,9 +1,9 @@
 import { Pagination } from "@/components/listing/Pagination";
 import { useModalPanel } from "@/lib/use-modal-panel";
 import { createFileRoute, Link, useNavigate, notFound } from "@tanstack/react-router";
-import { ArrowUpDown, Check, ChevronRight, LayoutGrid, List as ListIcon, MapPin, SlidersHorizontal, X } from "lucide-react";
+import { Check, ChevronRight, LayoutGrid, List as ListIcon, X } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { useCompareList } from "@/components/listing/CompareBar";
+import { ResultsTools } from "@/components/search/ResultsTools";
 import { useViewPreference } from "@/lib/use-view-pref";
 import { getCategory, searchCatalog } from "@/lib/server/catalog";
 import { attrsToSearch, normalizeFilterRanges, parseAttrs, parseSearch, toFilters } from "@/lib/search-params";
@@ -155,7 +155,6 @@ function CategoryPage() {
     return () => root.classList.remove("mobile-nav-lock");
   }, [mobile, sortOpen]);
 
-  const compareCount = useCompareList().length;
   const mobileTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   useEffect(() => {
     return () => {
@@ -362,22 +361,6 @@ function CategoryPage() {
         <p className="text-sm text-muted">{result.total} ilan</p>
         <div className="flex items-center gap-2">
           <SaveSearchButton search={{ ...search, category: slug }} categoryName={cat.category.name} />
-          <button
-            type="button"
-            className="flex items-center gap-1.5 rounded-md border border-border bg-surface px-3 py-2 text-sm font-medium lg:hidden"
-            onClick={openMobile}
-          >
-            <SlidersHorizontal className="size-3.5 text-muted" />
-            <span>Filtre{activeChips.length ? ` (${activeChips.length})` : ""}</span>
-          </button>
-          <button
-            type="button"
-            className="flex items-center gap-1.5 rounded-md border border-border bg-surface px-3 py-2 text-sm font-medium lg:hidden"
-            onClick={() => setSortOpen(true)}
-          >
-            <ArrowUpDown className="size-3.5 text-muted" />
-            <span>Sırala</span>
-          </button>
           <div className="flex rounded-md border border-border">
             <button
               type="button"
@@ -401,6 +384,7 @@ function CategoryPage() {
         </div>
       </div>
       <SubcategoryGrid items={cat.children} />
+      <ResultsTools search={{...search, category: slug}} count={activeChips.length} onFilter={openMobile} onSort={() => setSortOpen(true)} />
       {activeChips.length > 0 ? (
         <div className="mt-4 flex flex-wrap items-center gap-2">
           {activeChips.map((chip) => (
@@ -428,7 +412,7 @@ function CategoryPage() {
           </button>
         </div>
       ) : null}
-      <div className="mt-6 grid gap-6 lg:grid-cols-[280px_1fr]">
+      <div className="mt-6 grid gap-6 lg:grid-cols-[272px_minmax(0,1fr)]">
         <div className="hidden lg:block">
           <Filters value={filters} onChange={setFilters} onApply={(applied) => apply(undefined, applied)} attributes={cat.attributes} />
         </div>
@@ -461,41 +445,6 @@ function CategoryPage() {
           <Pagination page={result.page} pages={result.pages} search={search} slug={slug} />
         </div>
       </div>
-      {/* Mobil Kayan / Yapışkan Eylem Çubuğu (Floating Sticky Bar) */}
-      <div
-        className={`fixed left-1/2 z-30 flex -translate-x-1/2 items-center gap-1 rounded-full border border-border bg-surface/95 p-1.5 shadow-2xl backdrop-blur-md lg:hidden ${
-          compareCount > 0
-            ? "bottom-[calc(9.75rem+env(safe-area-inset-bottom,0px))] md:bottom-20"
-            : "bottom-[calc(5.5rem+env(safe-area-inset-bottom,0px))] md:bottom-4"
-        }`}
-      >
-        <button
-          type="button"
-          onClick={openMobile}
-          className="flex items-center gap-1.5 rounded-full bg-primary-solid px-3.5 py-2 text-xs font-semibold text-primary-fg shadow-sm transition-transform active:scale-95"
-        >
-          <SlidersHorizontal className="size-3.5" />
-          <span>Filtrele {activeChips.length > 0 ? `(${activeChips.length})` : ""}</span>
-        </button>
-        <div className="h-4 w-px bg-border" />
-        <button
-          type="button"
-          onClick={() => setSortOpen(true)}
-          className="flex items-center gap-1.5 rounded-full px-3 py-2 text-xs font-semibold text-fg hover:bg-elevated transition-transform active:scale-95"
-        >
-          <ArrowUpDown className="size-3.5 text-muted" />
-          <span>Sırala</span>
-        </button>
-        <div className="h-4 w-px bg-border" />
-        <Link
-          to="/harita"
-          className="flex items-center gap-1.5 rounded-full px-3 py-2 text-xs font-semibold text-fg hover:bg-elevated transition-transform active:scale-95"
-        >
-          <MapPin className="size-3.5 text-primary" />
-          <span>Harita</span>
-        </Link>
-      </div>
-
       {/* Mobile filtre — modern alt çekmece */}
       {mobile ? (
         <div
@@ -505,7 +454,7 @@ function CategoryPage() {
           onClick={closeMobile}
         >
           <div
-            className={`absolute inset-x-0 bottom-0 flex max-h-[90dvh] flex-col rounded-t-2xl border-t border-border bg-surface shadow-2xl transition-transform duration-300 ${
+            className={`absolute inset-x-0 bottom-0 flex max-h-[90dvh] flex-col rounded-t-3xl border-t border-border bg-surface shadow-2xl transition-transform duration-300 ${
               mobileVisible ? "translate-y-0" : "translate-y-full"
             }`}
             onClick={(e) => e.stopPropagation()}
@@ -583,7 +532,7 @@ function CategoryPage() {
             aria-label="Sıralama"
             tabIndex={-1}
             onClick={(e) => e.stopPropagation()}
-            className="absolute inset-x-0 bottom-0 rounded-t-2xl border-t border-border bg-surface p-4 pb-[max(1rem,env(safe-area-inset-bottom))] shadow-2xl"
+            className="absolute inset-x-0 bottom-0 rounded-t-3xl border-t border-border bg-surface p-4 pb-[max(1rem,env(safe-area-inset-bottom))] shadow-2xl"
           >
             <div className="mb-3 flex items-center justify-between">
               <h2 className="text-base font-bold text-fg">Sırala</h2>

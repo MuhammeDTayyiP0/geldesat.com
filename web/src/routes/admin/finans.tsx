@@ -194,8 +194,8 @@ function Orders({
               const st = ORDER_STATUS[o.status] ?? { label: o.status, tone: "muted" as const };
               return (
                 <tr key={o.id} className="hover:bg-elevated/50">
-                  <Td className="font-mono text-xs text-muted">{o.id.slice(0, 14)}</Td>
-                  <Td>
+                  <Td label="Talep" className="font-mono text-xs text-muted">{o.id.slice(0, 14)}</Td>
+                  <Td label="Üye">
                     <button type="button" onClick={() => openUser(o.user_id)} className="flex items-center gap-2 text-left hover:text-primary">
                       <Avatar name={o.buyer_name} size={28} />
                       <span>
@@ -204,21 +204,21 @@ function Orders({
                       </span>
                     </button>
                   </Td>
-                  <Td className="text-xs">
+                  <Td label="Paket" className="text-xs">
                     <span className="font-mono">{o.sku}</span>
                     <span className="block font-semibold text-violet">{n(o.credits)} kredi</span>
                   </Td>
-                  <Td className="text-right font-semibold tabular-nums">{money(o.price)}</Td>
-                  <Td>
+                  <Td label="Tutar" className="text-right font-semibold tabular-nums">{money(o.price)}</Td>
+                  <Td label="Durum">
                     <Pill tone={st.tone} dot>
                       {st.label}
                     </Pill>
                   </Td>
-                  <Td className="whitespace-nowrap text-xs text-muted">
+                  <Td label="Tarih" className="whitespace-nowrap text-xs text-muted">
                     <span title={dateTime(o.created_at)}>{relative(o.created_at)}</span>
                     {o.resolved_at ? <span className="block text-subtle">işlem {relative(o.resolved_at)}</span> : null}
                   </Td>
-                  <Td className="text-right">
+                  <Td label="İşlem" className="text-right">
                     {o.status === "PENDING" ? (
                       <div className="flex justify-end gap-1.5">
                         <Button size="sm" className="h-8 bg-ok-solid px-2.5 text-white hover:bg-ok-solid/90" disabled={busy} onClick={() => void resolve(o.id, "PAID", o.credits, o.price)}>
@@ -313,17 +313,17 @@ function Ledger({ search, set }: { search: Search; set: (patch: Partial<Search>,
           <tbody>
             {rows.map((r) => (
               <tr key={r.id} className="hover:bg-elevated/50">
-                <Td>
+                <Td label="Üye">
                   <button type="button" onClick={() => openUser(r.user_id)} className="text-sm font-medium hover:text-primary hover:underline">
                     {r.user_name}
                   </button>
                 </Td>
-                <Td className={r.amount >= 0 ? "text-right font-semibold tabular-nums text-ok" : "text-right font-semibold tabular-nums text-danger"}>
+                <Td label="Miktar" className={r.amount >= 0 ? "text-right font-semibold tabular-nums text-ok" : "text-right font-semibold tabular-nums text-danger"}>
                   {r.amount > 0 ? "+" : ""}
                   {n(r.amount)}
                 </Td>
-                <Td className="text-xs text-muted">{describeLedger(r.reason)}</Td>
-                <Td className="whitespace-nowrap text-xs text-muted">{dateTime(r.created_at)}</Td>
+                <Td label="Açıklama" className="text-xs text-muted">{describeLedger(r.reason)}</Td>
+                <Td label="Tarih" className="whitespace-nowrap text-xs text-muted">{dateTime(r.created_at)}</Td>
               </tr>
             ))}
           </tbody>

@@ -161,3 +161,101 @@ export function hasAreaFilter(attributes: AttrDef[]): boolean {
 export function optionAttributes(attributes: AttrDef[]): AttrDef[] {
   return attributes.filter((a) => (a.type === 'SELECT' || a.type === 'MULTI' || a.type === 'BOOLEAN') && a.name !== 'Yıl' && a.name !== 'KM');
 }
+
+export type Params = {
+  q?: string;
+  category?: string;
+  city?: string;
+  district?: string;
+  neighborhood?: string;
+  minPrice?: string;
+  maxPrice?: string;
+  minYear?: string;
+  maxYear?: string;
+  minKm?: string;
+  maxKm?: string;
+  minM2?: string;
+  maxM2?: string;
+  attrs?: string;
+  urgent?: string;
+  featured?: string;
+  postedWithin?: string;
+  withPhotos?: string;
+  sellerType?: string;
+  priceDropped?: string;
+  title?: string;
+  sort?: string;
+  nearLat?: string;
+  nearLng?: string;
+  maxDistanceKm?: string;
+};
+
+function parseAttrsParam(raw?: string): Record<string, string[]> {
+  if (!raw) return {};
+  try {
+    const parsed = JSON.parse(raw) as unknown;
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {};
+    const out: Record<string, string[]> = {};
+    for (const [k, v] of Object.entries(parsed as Record<string, unknown>)) {
+      if (Array.isArray(v)) {
+        const vals = v.map(String).filter(Boolean);
+        if (vals.length) out[k] = vals;
+      } else if (typeof v === 'string' && v) {
+        out[k] = [v];
+      }
+    }
+    return out;
+  } catch {
+    return {};
+  }
+}
+
+export function filtersFromParams(params: Params): FilterState {
+  const postedWithin = POSTED_WITHIN_OPTIONS.some((o) => o.value === params.postedWithin)
+    ? (params.postedWithin as FilterState['postedWithin'])
+    : undefined;
+  const sellerType = SELLER_TYPE_OPTIONS.some((o) => o.value === params.sellerType)
+    ? (params.sellerType as FilterState['sellerType'])
+    : undefined;
+  return {
+    q: params.q,
+    category: params.category,
+    city: params.city,
+    district: params.district,
+    neighborhood: params.neighborhood,
+    minPrice: params.minPrice?.replace(/\D/g, '') || undefined,
+    maxPrice: params.maxPrice?.replace(/\D/g, '') || undefined,
+    minYear: params.minYear?.replace(/\D/g, '') || undefined,
+    maxYear: params.maxYear?.replace(/\D/g, '') || undefined,
+    minKm: params.minKm?.replace(/\D/g, '') || undefined,
+    maxKm: params.maxKm?.replace(/\D/g, '') || undefined,
+    minM2: params.minM2?.replace(/\D/g, '') || undefined,
+    maxM2: params.maxM2?.replace(/\D/g, '') || undefined,
+    urgent: params.urgent === '1',
+    featured: params.featured === '1',
+    postedWithin,
+    withPhotos: params.withPhotos === '1',
+    sellerType,
+    priceDropped: params.priceDropped === '1',
+    nearLat: params.nearLat && Number.isFinite(Number(params.nearLat)) ? Number(params.nearLat) : undefined,
+    nearLng: params.nearLng && Number.isFinite(Number(params.nearLng)) ? Number(params.nearLng) : undefined,
+    maxDistanceKm: params.maxDistanceKm && Number.isFinite(Number(params.maxDistanceKm)) ? Number(params.maxDistanceKm) : undefined,
+    sort: (SORTS.some((s) => s.value === params.sort) ? params.sort : 'date_desc') as SortKey,
+    attrs: parseAttrsParam(params.attrs),
+  };
+}
+
+export function toRouteParams(filters: FilterState): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const [key, value] of Object.entries(toSearchFilters(filters, 1, 24))) {
+    if (key === 'page' || key === 'limit' || value == null || value === false) continue;
+    out[key] = value === true ? '1' : typeof value === 'object' ? JSON.stringify(value) : String(value);
+  }
+  return out;
+}
+
+/** Expo Router's generated declaration can lag behind OTA-only routes. */
+export function mapPath(params: Record<string, string | undefined>) {
+  const pairs = Object.entries(params).filter(([, v]) => v != null && v !== '');
+  return '/harita' + (pairs.length ? '?' + pairs.map(([k, v]) => encodeURIComponent(k) + '=' + encodeURIComponent(v!)).join('&') : '');
+}

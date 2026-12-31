@@ -59,15 +59,11 @@ export const catalog = {
   legal: (slug: string) => rpc<{ slug: string; title: string; body: string } | null>('getLegal', { slug }),
   cityCounts: () => rpc<{ city: string; n: number }[]>('mapCityCounts'),
   byIds: (ids: string[]) => rpc<Listing[]>('getListingsByIds', { ids }),
-  inBounds: (params: {
+  inBounds: (params: Omit<SearchFilters, 'page' | 'limit' | 'skipCount' | 'userId' | 'storeId'> & {
     north: number;
     south: number;
     east: number;
     west: number;
-    category?: string;
-    minPrice?: number;
-    maxPrice?: number;
-    q?: string;
   }) => rpc<Listing[]>('mapListingsInBounds', params),
 };
 

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import type { AttrDef } from '@/api/types';
 import {
-  activeFilterCount,
+  activeFilterCount, filtersFromParams, mapPath, toRouteParams,
   hasAreaFilter,
   hasVehicleFilters,
   normalizeFilterRanges,
@@ -225,5 +225,16 @@ describe('attribute helpers', () => {
       optionAttributes(sampleAttrs).map((a) => a.name),
       ['Vites', 'Takas', 'Renk'],
     );
+  });
+});
+
+describe('map search', () => {
+  it('keeps catalog filters and escaped Turkish text across the map route', () => {
+    const start = baseState({ q: '3+1 & şömine', city: 'Adana', district: 'Kozan', minPrice: '800.000', maxPrice: '1.200.000',
+      category: 'konut', attrs: { Isıtma: ['Doğalgaz', 'Klima'] }, withPhotos: true, nearLat: 37.4, nearLng: 35.8, maxDistanceKm: 25, sort:'distance' });
+    const path = mapPath(toRouteParams(start));
+    const decoded = Object.fromEntries(new URL(path, 'https://example.test').searchParams);
+    assert.deepEqual(toSearchFilters(filtersFromParams(decoded),1,24), toSearchFilters(start,1,24));
+    assert.equal(mapPath({city:undefined}), '/harita');
   });
 });

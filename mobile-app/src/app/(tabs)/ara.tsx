@@ -7,6 +7,10 @@ import { ChevronRight, Clock, Hash, LayoutGrid, MapPin, Search, X } from 'lucide
 import { ApiError } from '@/api/client';
 import { catalog, listings } from '@/api/endpoints';
 import { keys, queryClient, useRoots } from '@/api/queries';
+import { mapPath } from '@/features/search/filters';
+import { useFlag } from '@/lib/flags';
+import { useNearbyCity } from '@/features/location/nearby';
+import { OptionPicker } from '@/features/location/OptionPicker';
 import { categoryIcon } from '@/features/catalog/categoryIcon';
 import { formatNumber } from '@/lib/format';
 import { clearSearches, forgetSearch, rememberSearch, useRecentSearches } from '@/lib/storage';
@@ -16,6 +20,11 @@ export default function SearchTab() {
   const { c, dark } = useTheme();
   const insets = useSafeAreaInsets();
   const router = useRouter();
+  const discovery = useFlag('kesif_v2');
+  const mapEnabled = useFlag('haritada_ara');
+  const nearby = useNearbyCity();
+  const city = discovery ? nearby.city ?? undefined : undefined;
+  const [picking, setPicking] = useState(false);
   const { focus } = useLocalSearchParams<{ focus?: string }>();
   const inputRef = useRef<TextInputRef>(null);
   const scrollRef = useRef<ComponentRef<typeof ScrollView>>(null);
@@ -79,7 +88,7 @@ export default function SearchTab() {
         setOpening(false);
       }
     }
-    router.push({ pathname: '/sonuclar', params: { q: value } });
+    router.push({ pathname: '/sonuclar', params: { q: value, city } });
   };
 
   return (
@@ -90,7 +99,7 @@ export default function SearchTab() {
           <Pressable
             accessibilityRole="button"
             accessibilityLabel="Haritada ara"
-            onPress={() => router.push('/harita' as Href)}
+            onPress={() => router.push(mapPath(mapEnabled ? {q: q.trim(), city} : {}) as Href)}
             style={({ pressed }) => [styles.mapPill, { backgroundColor: pressed ? c.elevated : c.primarySoft }]}
           >
             <MapPin size={15} color={c.primary} />
@@ -99,6 +108,11 @@ export default function SearchTab() {
             </Text>
           </Pressable>
         </View>
+        {discovery && <Pressable accessibilityRole="button" onPress={() => setPicking(true)} style={styles.titleRow}>
+          <Text variant="label" tone="primary">{city || 'Tüm Türkiye'}</Text>
+          <Text variant="caption" tone="muted">Şehir seç</Text>
+        </Pressable>}
+        <OptionPicker visible={picking} title="Şehir seç" onClose={() => setPicking(false)} allLabel="Tüm Türkiye" value={city} onSelect={(v) => void nearby.setCity(v)} />
         <View style={[styles.field, { backgroundColor: c.elevated }]}>
           <Search size={20} color={c.subtle} />
           <TextInput
@@ -163,7 +177,7 @@ export default function SearchTab() {
                     <Pressable
                       accessibilityRole="button"
                       onPress={() =>
-                        router.push({ pathname: '/sonuclar', params: { category: cat.slug, title: cat.name } })
+                        router.push({ pathname: '/sonuclar', params: { category: cat.slug, title: cat.name, city } })
                       }
                       style={({ pressed }) => [styles.recentRow, styles.autoRow, pressed && { backgroundColor: c.elevated }]}
                     >

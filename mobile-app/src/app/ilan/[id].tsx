@@ -430,8 +430,8 @@ export default function ListingScreen() {
                 {formatPrice(listing.price, listing.currency)}
               </Text>
               {sold ? <Badge label="SATILDI" tone="warn" /> : null}
-              {listing.boosts?.includes('ACIL') ? <Badge label="ACİL" tone="urgent" /> : null}
-              {featured ? <Badge label="VİTRİN" tone="primary" /> : null}
+              {!sold && listing.boosts?.includes('ACIL') ? <Badge label="ACİL" tone="urgent" /> : null}
+              {!sold && !listing.boosts?.includes('ACIL') && featured ? <Badge label="VİTRİN" tone="primary" /> : null}
             </View>
             {priceDrop > 0 ? (
               <View style={[styles.drop, { backgroundColor: c.okSoft }]}>
@@ -456,6 +456,16 @@ export default function ListingScreen() {
           </View>
 
           <KeyFacts attrs={listing.attrs ?? {}} />
+          {!isOwner && live && offerOn ? (
+            <Button
+              title="Teklif ver"
+              icon={HandCoins}
+              variant="soft"
+              onPress={() => requireAuth('Teklif vermek için giriş yapın.') && setSheet('offer')}
+              block
+            />
+          ) : null}
+
 
           <Card padded={false}>
             <InfoRow label="İlan No" value={String(listing.listing_no ?? '—')} icon={Hash} />
@@ -759,17 +769,8 @@ export default function ListingScreen() {
       {!isOwner && live ? (
         <View style={[styles.actionBar, { backgroundColor: c.surface, borderTopColor: c.border, paddingBottom: insets.bottom + space.sm }, shadow(2)]}>
           {canCall ? <Button title="Ara" icon={Phone} variant="outline" loading={phoneBusy} onPress={revealPhone} style={styles.flex} /> : null}
-          {offerOn ? (
-            <Button
-              title="Teklif"
-              icon={HandCoins}
-              variant="soft"
-              onPress={() => requireAuth('Teklif vermek için giriş yapın.') && setSheet('offer')}
-              style={styles.flex}
-            />
-          ) : null}
           <Button
-            title="Mesaj"
+            title={width >= 380 ? "Mesaj gönder" : "Mesaj"}
             icon={MessageCircle}
             haptic
             onPress={() => requireAuth('Satıcıya yazmak için giriş yapın.') && setSheet('message')}

@@ -1,5 +1,4 @@
 import { useCompareList, removeCompare, clearCompare } from "./comparison";
-import { useEffect, useState } from "react";
 import { Link, useRouterState } from "@tanstack/react-router";
 import { ArrowLeftRight, ImageIcon, Trash2, X } from "lucide-react";
 import { Button, buttonVariants } from "@/components/ui/button";
@@ -9,17 +8,10 @@ import { cn, formatPrice } from "@/lib/utils";
 export function CompareBar() {
   const items = useCompareList();
   const pathname = useRouterState({ select: (s) => s.location.pathname });
-  const [cookieOpen, setCookieOpen] = useState(false);
-
-  useEffect(() => {
-    const sync = () => setCookieOpen(document.documentElement.dataset.cookieBanner === "1");
-    sync();
-    window.addEventListener("geldesat:ui-bars", sync);
-    return () => window.removeEventListener("geldesat:ui-bars", sync);
-  }, []);
 
   if (
-    cookieOpen ||
+    pathname === "/harita" ||
+    pathname === "/mesajlar" ||
     items.length < 1 ||
     pathname === "/karsilastir" ||
     pathname.startsWith("/ilan-ver") ||

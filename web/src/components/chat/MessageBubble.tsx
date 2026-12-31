@@ -13,7 +13,7 @@ function clock(iso: string) {
 }
 
 const OFFER_STATE: Record<string, { label: string; tone: string }> = {
-  pending: { label: "Yanıt bekliyor", tone: "text-warn" },
+  pending: { label: "Yanıt bekleniyor", tone: "text-primary" },
   accepted: { label: "Kabul edildi", tone: "text-ok" },
   rejected: { label: "Reddedildi", tone: "text-danger" },
   withdrawn: { label: "Geri çekildi", tone: "text-muted" },
@@ -159,12 +159,12 @@ export function MessageBubble({
       </span>
     </a>
   ) : offer ? (
-    <div className="min-w-52">
+    <div className="w-[min(64vw,17rem)] p-1">
       <p className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wide opacity-80">
         <HandCoins className="size-4" /> {offer.counter ? "Karşı teklif" : "Fiyat teklifi"}
       </p>
       <p className="mt-1 font-display text-2xl font-bold tabular-nums">{formatPrice(offer.amount ?? 0, currency)}</p>
-      <p className={cn("mt-1 text-xs font-semibold", mine ? "text-primary-fg/90" : OFFER_STATE[offer.status ?? "pending"]?.tone)}>
+      <p className={cn("mt-2 inline-flex rounded-full px-2.5 py-1 text-xs font-semibold", mine ? "bg-black/20 text-white" : OFFER_STATE[offer.status ?? "pending"]?.tone)}>
         {OFFER_STATE[offer.status ?? "pending"]?.label}
       </p>
       {!mine && offer.status === "pending" ? (
@@ -173,7 +173,7 @@ export function MessageBubble({
             type="button"
             disabled={offerBusy}
             onClick={() => void respond(false)}
-            className="h-9 rounded-lg border border-border bg-surface text-sm font-semibold text-fg hover:bg-elevated disabled:opacity-50"
+            className="h-11 rounded-lg border border-border bg-surface text-sm font-semibold text-fg hover:bg-elevated disabled:opacity-50"
           >
             Reddet
           </button>
@@ -181,7 +181,7 @@ export function MessageBubble({
             type="button"
             disabled={offerBusy}
             onClick={() => void respond(true)}
-            className="h-9 rounded-lg bg-ok-solid text-sm font-semibold text-white hover:bg-ok-solid/90 disabled:opacity-50"
+            className="h-11 rounded-lg bg-ok-solid text-sm font-semibold text-white hover:bg-ok-solid/90 disabled:opacity-50"
           >
             Kabul et
           </button>
@@ -247,7 +247,7 @@ export function MessageBubble({
           className={cn(
             "rounded-2xl px-3.5 py-2 text-[15px] shadow-2xs transition-shadow md:text-sm",
             mine ? "rounded-br-md bg-primary-solid text-primary-fg" : "rounded-bl-md border border-border/80 bg-surface text-fg",
-            offer && !mine && "border-warn/40 bg-warn/5",
+            offer && !mine && (offer.status === "accepted" ? "border-ok/40 bg-ok/5" : offer.status === "rejected" ? "border-danger/35 bg-danger/5" : "border-primary/25 bg-surface"),
             pending && "opacity-70",
             failed && "ring-2 ring-danger/60",
             highlighted && "ring-4 ring-warn/50",

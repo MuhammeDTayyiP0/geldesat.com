@@ -28,6 +28,7 @@ function compareSemver(a: string, b: string): number {
 
 function SettingsPage() {
   const q = useQuery({ queryKey: ["admin", "settings"], queryFn: () => adminGetSettings() });
+  const [section, setSection] = useState("moderation");
   const [dirtyMap, setDirtyMap] = useState<Record<string, boolean>>({});
   const setCardDirty = useCallback((key: string, dirty: boolean) => {
     setDirtyMap((prev) => (Boolean(prev[key]) === dirty ? prev : { ...prev, [key]: dirty }));
@@ -55,12 +56,31 @@ function SettingsPage() {
   return (
     <div className="mx-auto max-w-[1100px]">
       <PageHeader icon={Settings2} title="Ayarlar" description="Site bilgileri, ilan onay politikası, özellik anahtarları ve mobil uygulama ayarları. Her değişiklik işlem kaydına yazılır." />
-      <div className="space-y-4">
-        <ModerationCard key={d.moderation.mode} mode={d.moderation.mode} onDirty={(v) => setCardDirty("moderation", v)} />
-        <SiteCard key={JSON.stringify(d.site)} site={d.site} onDirty={(v) => setCardDirty("site", v)} />
-        <FeaturesCard key={JSON.stringify(d.features)} features={d.features} onDirty={(v) => setCardDirty("features", v)} />
-        <HomeSectionsCard key={d.homeSections.join(",")} sections={d.homeSections} onDirty={(v) => setCardDirty("home", v)} />
-        <MobileCard key={JSON.stringify(d.mobileApp)} config={d.mobileApp} onDirty={(v) => setCardDirty("mobile", v)} />
+      <nav aria-label="Ayar bölümleri" className="mb-5 flex flex-wrap gap-2">
+        {Object.entries({moderation:"İlan onayı",site:"Site ve ödeme",features:"Özellik anahtarları",home:"Mobil ana sayfa",mobile:"Uygulama"}).map(([id,label]) => (
+          <button key={id} type="button" aria-pressed={id === section} aria-controls={`settings-${id}`} onClick={() => setSection(id)}
+            className={`flex min-h-11 items-center gap-2 rounded-lg border px-4 text-sm font-semibold ${id === section ? "border-transparent bg-primary-solid text-primary-fg" : "border-border bg-surface hover:border-primary"}`}>
+            {label}{dirtyMap[id] ? <span aria-label="Kaydedilmedi" className="size-2 rounded-full bg-current" /> : null}
+          </button>
+        ))}
+      </nav>
+      {anyDirty && <p role="status" className="mb-3 text-sm font-medium text-warn">İşaretli bölümlerde kaydedilmemiş değişiklikler var.</p>}
+      <div>
+        <div id="settings-moderation" hidden={section !== "moderation"}>
+          <ModerationCard key={d.moderation.mode} mode={d.moderation.mode} onDirty={(v) => setCardDirty("moderation", v)} />
+        </div>
+        <div id="settings-site" hidden={section !== "site"}>
+          <SiteCard key={JSON.stringify(d.site)} site={d.site} onDirty={(v) => setCardDirty("site", v)} />
+        </div>
+        <div id="settings-features" hidden={section !== "features"}>
+          <FeaturesCard key={JSON.stringify(d.features)} features={d.features} onDirty={(v) => setCardDirty("features", v)} />
+        </div>
+        <div id="settings-home" hidden={section !== "home"}>
+          <HomeSectionsCard key={d.homeSections.join(",")} sections={d.homeSections} onDirty={(v) => setCardDirty("home", v)} />
+        </div>
+        <div id="settings-mobile" hidden={section !== "mobile"}>
+          <MobileCard key={JSON.stringify(d.mobileApp)} config={d.mobileApp} onDirty={(v) => setCardDirty("mobile", v)} />
+        </div>
       </div>
     </div>
   );

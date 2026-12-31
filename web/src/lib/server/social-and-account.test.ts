@@ -161,6 +161,16 @@ test("getListingsByIds and mapListingsInBounds return matching live listings", a
     ["cmp-2", "cmp-1"],
   );
 
+  const bounds = { north: 42, south: 36, west: 25, east: 40 };
+  const matches = await fetchMapListingsInBounds(sql, { ...bounds, city: "İstanbul", q: "laptop", minPrice: 10000, maxPrice: 16000 });
+  assert.deepEqual(matches.map((l) => l.id), ["cmp-1"]);
+  for (const filter of [{ city: "Ankara" }, { minYear: 2020 }, { withPhotos: true }, { maxPrice: 12000 }, { attrs: { Renk: ["Mavi"] } }]) {
+    assert.deepEqual(await fetchMapListingsInBounds(sql, { ...bounds, q: "laptop", ...filter }), []);
+  }
+  const near = await fetchMapListingsInBounds(sql, { ...bounds, nearLat: 41.01, nearLng: 28.97, maxDistanceKm: 5 });
+  assert.ok(near.some((l) => l.id === "cmp-1"));
+  assert.ok(!near.some((l) => l.id === "cmp-2"));
+
   // Bounding box around Istanbul only
   const istanbulMap = await fetchMapListingsInBounds(sql, {
     north: 41.3,

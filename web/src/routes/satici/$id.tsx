@@ -30,9 +30,10 @@ import { Badge } from "@/components/ui/badge";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Input, Select } from "@/components/ui/input";
 import { useCurrentUserState } from "@/lib/auth/use-current-user";
+import { Showcase } from "@/components/home/Showcase";
 import { useFlag } from "@/lib/use-flag";
 import { cn, formatDate } from "@/lib/utils";
-import { jsonLd } from "@/lib/seo";
+import { DEFAULT_OG_IMAGE, jsonLd } from "@/lib/seo";
 
 export const Route = createFileRoute("/satici/$id")({
   loader: async ({ params }) => {
@@ -66,7 +67,7 @@ export const Route = createFileRoute("/satici/$id")({
       ? about.slice(0, 160)
       : `${seller.name} kullanıcısının GeldeSat üzerindeki tüm aktif ilanlarını inceleyin.${seller.rating_count > 0 ? ` Değerlendirme Puanı: ${seller.rating_avg.toFixed(1)}/5 (${seller.rating_count} yorum).` : ""} Güvenli alışveriş ve hızlı iletişim.`;
     const rawImg = store?.logo || seller.avatar;
-    const ogImage = rawImg ? (rawImg.startsWith("http") ? rawImg : `${BASE}${rawImg.startsWith("/") ? "" : "/"}${rawImg}`) : `${BASE}/og.jpg`;
+    const ogImage = rawImg ? (rawImg.startsWith("http") ? rawImg : `${BASE}${rawImg.startsWith("/") ? "" : "/"}${rawImg}`) : DEFAULT_OG_IMAGE;
     return {
       meta: [
         { title },
@@ -139,6 +140,7 @@ const REVIEWS_PAGE_SIZE = 20;
 /** The one public profile: what everyone sees, with an owner bar when it is your own. */
 function SellerPage() {
   const { seller, listings: firstListings } = Route.useLoaderData();
+  const showcase = useFlag("magaza_vitrini");
   const takipAcik = useFlag("satici_takip");
   const navigate = useNavigate();
   const { user } = useCurrentUserState();
@@ -345,8 +347,9 @@ function SellerPage() {
         </div>
       ) : null}
 
+      {showcase && store && tab === "listings" ? <Showcase store title="Mağaza vitrini" items={firstListings} /> : null}
       <section className="rounded-2xl border border-border bg-surface p-4 shadow-card sm:p-6">
-        <div className="flex items-start gap-4">
+        <div className="grid grid-cols-[auto_minmax(0,1fr)] items-start gap-3 sm:grid-cols-[auto_minmax(0,1fr)_auto] sm:gap-5">
           {store?.logo ? (
             <img src={store.logo} alt="" className="size-16 shrink-0 rounded-2xl border border-border object-cover sm:size-20" />
           ) : (
@@ -354,7 +357,7 @@ function SellerPage() {
           )}
           <div className="min-w-0 flex-1">
             <div className="flex flex-wrap items-center gap-2">
-              <h1 className="truncate text-xl font-semibold tracking-tight sm:text-2xl">{store?.name ?? seller.name}</h1>
+              <h1 className="break-words text-xl font-bold tracking-tight [overflow-wrap:anywhere] sm:text-2xl">{store?.name ?? seller.name}</h1>
               {store ? (
                 <Badge tone="primary" className="gap-1">
                   <BadgeCheck className="size-3.5" /> Kurumsal mağaza
@@ -374,7 +377,7 @@ function SellerPage() {
               )}
             </div>
           </div>
-          <div className="flex shrink-0 items-center gap-2">
+          <div className="col-span-2 flex flex-wrap items-center justify-end gap-2 sm:col-span-1">
             {takipAcik && !isOwner && followState !== null ? (
               <Button
                 type="button"

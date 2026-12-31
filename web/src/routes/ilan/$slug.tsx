@@ -474,8 +474,7 @@ function ListingPage() {
                 {featured ? <Badge tone="ink">Vitrin</Badge> : null}
               </div>
             ) : null}
-            <h1 className="text-lg font-semibold leading-snug break-words sm:text-xl">{listing.title}</h1>
-            <p className={cn("mt-3 font-display text-2xl font-bold tabular-nums sm:text-3xl", listing.status === "SOLD" ? "text-muted line-through" : "text-primary")}>
+            <p className={cn("mt-1 font-display text-3xl font-bold tracking-tight tabular-nums [overflow-wrap:anywhere]", listing.status === "SOLD" ? "text-muted line-through" : "text-primary")}>
               {formatPrice(listing.price, listing.currency)}
             </p>
             {priceDrop > 0 ? (
@@ -483,9 +482,10 @@ function ListingPage() {
                 Fiyat {formatPrice(priceDrop, listing.currency)} düştü <span className="text-muted line-through">{formatPrice(firstPrice, listing.currency)}</span>
               </p>
             ) : null}
+            <h1 className="mt-2 text-xl font-semibold leading-snug break-words [overflow-wrap:anywhere]">{listing.title}</h1>
             <p className="mt-2 text-sm text-muted">{location || "Türkiye"}</p>
 
-            <div className="mt-4 flex items-center justify-between gap-2 border-t border-border pt-3 text-xs text-muted">
+            <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t border-border pt-3 text-xs text-muted">
               <button
                 type="button"
                 onClick={() => void copyText(String(listing.listing_no), "İlan numarası kopyalandı")}
@@ -543,9 +543,13 @@ function ListingPage() {
                     <QrCode className="size-4" /> Paylaşım kartı
                   </Button>
                 ) : null}
+                {teklifAcik && isLive ? <Button type="button" variant="soft" className="col-span-2 lg:hidden" onClick={openOfferDialog}>
+                  <Tag className="size-4" /> Teklif ver
+                </Button> : null}
               </div>
             ) : null}
           </div>
+          <div className="lg:hidden"><KeyFacts attrs={publicAttrs} /></div>
 
           {isOwner ? (
             <div ref={ownerPanelRef} className="scroll-mt-28 rounded-2xl border border-primary/25 bg-surface p-4 shadow-card sm:p-5">
@@ -764,7 +768,7 @@ function ListingPage() {
         </aside>
 
         <div className="min-w-0 space-y-5 lg:col-start-1 lg:row-start-2">
-          <KeyFacts attrs={publicAttrs} />
+          <div className="hidden lg:block"><KeyFacts attrs={publicAttrs} /></div>
           <SpecsSection attrs={publicAttrs} units={listing.attr_units} />
           {showDamageDiagram ? (
             <Section title="Boya, Değişen ve Tramer">
@@ -827,16 +831,6 @@ function ListingPage() {
             </>
           ) : isLive ? (
             <>
-              <Button
-                variant="outline"
-                size="icon"
-                aria-label={fav ? "Favorilerden çıkar" : "Favorilere ekle"}
-                aria-pressed={fav}
-                onClick={() => void onToggleFav()}
-                className={cn("shrink-0", fav && "border-danger/30 text-danger")}
-              >
-                <Heart className={cn("size-5", fav && "fill-current")} />
-              </Button>
               {has_phone ? (
                 phone ? (
                   <Button type="button" variant="outline" className="min-w-0 flex-1 px-2.5" onClick={() => setPhoneDialogOpen(true)}>
@@ -848,18 +842,8 @@ function ListingPage() {
                   </Button>
                 )
               ) : null}
-              {whatsapp ? (
-                <a href={whatsapp} target="_blank" rel="noreferrer" aria-label="WhatsApp ile yaz" className="grid size-10 shrink-0 place-items-center rounded-md bg-[#25D366] text-white">
-                  <WhatsAppIcon className="size-5" />
-                </a>
-              ) : null}
-              {teklifAcik && !isOwner && isLive ? (
-                <Button type="button" variant="outline" className="min-w-0 shrink-0 px-2.5" onClick={openOfferDialog}>
-                  <Tag className="size-4 shrink-0" /> <span className="hidden min-[380px]:inline">Teklif</span>
-                </Button>
-              ) : null}
-              <Button className="min-w-0 flex-1 px-2.5" onClick={() => requireUser() && setMessageOpen(true)}>
-                <MessageCircle className="size-4 shrink-0" /> <span className="truncate">Mesaj</span>
+              <Button className="min-w-0 flex-[1.3] px-2.5" onClick={() => requireUser() && setMessageOpen(true)}>
+                <MessageCircle className="size-4 shrink-0" /> <span className="truncate">Mesaj gönder</span>
               </Button>
             </>
           ) : (

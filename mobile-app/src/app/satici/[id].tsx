@@ -10,6 +10,7 @@ import { keys, queryClient } from '@/api/queries';
 import type { Review, SellerResponseStats } from '@/api/types';
 import { useSession } from '@/auth/session';
 import { useRequireAuth } from '@/auth/useRequireAuth';
+import { Showcase } from '@/features/listing/Showcase';
 import { ListingGrid } from '@/features/listing/ListingGrid';
 import { webUrl } from '@/lib/config';
 import { useFlag } from '@/lib/flags';
@@ -34,6 +35,7 @@ export default function SellerScreen() {
   const insets = useSafeAreaInsets();
   const { c } = useTheme();
   const router = useRouter();
+  const showcase = useFlag('magaza_vitrini');
   const followOn = useFlag('satici_takip');
   const requireAuth = useRequireAuth();
   const query = useQuery({ queryKey: keys.seller(id), queryFn: () => listings.seller(id) });
@@ -232,6 +234,7 @@ export default function SellerScreen() {
                   </View>
                 </View>
               ) : null}
+              {showcase && store && firstPage && !isFiltering ? <Showcase store items={firstPage} /> : null}
               <Card style={styles.card}>
                 <View style={styles.row}>
                   <Avatar name={store?.name ?? seller.name} uri={store?.logo ?? seller.avatar_url} size={64} />

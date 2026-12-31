@@ -1,5 +1,5 @@
-import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
-import { ChevronRight, Clock, LocateFixed, MapPin, Plus, Search, Sparkles } from "lucide-react";
+import { createFileRoute, Link } from "@tanstack/react-router";
+import { ChevronRight, Clock, LocateFixed, MapPin, Sparkles } from "lucide-react";
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
 import { homeListings, listCategoryRoots, searchCatalog, statsHome } from "@/lib/server/catalog";
@@ -10,13 +10,14 @@ import { CardGridSkeleton } from "@/components/listing/ListingGridSkeleton";
 import { ListingRail } from "@/components/home/ListingRail";
 import { categoryVisual } from "@/components/admin/categories/icons";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
+import { AutocompleteSearchBar } from "@/components/navbar/SearchBar";
+import { Showcase } from "@/components/home/Showcase";
 import { useCurrentUserState } from "@/lib/auth/use-current-user";
 import { TURKEY_CITIES } from "@/lib/data/locations";
 import { useNearbyCity } from "@/lib/nearby-city";
 import { useFlag } from "@/lib/use-flag";
 import { formatNumber } from "@/lib/utils";
-import { jsonLd } from "@/lib/seo";
+import { DEFAULT_OG_IMAGE, jsonLd } from "@/lib/seo";
 
 export const Route = createFileRoute("/")({
   loader: async () => {
@@ -38,14 +39,14 @@ export const Route = createFileRoute("/")({
         { property: "og:url", content: BASE },
         { property: "og:title", content: "GeldeSat — Türkiye İlan Platformu" },
         { property: "og:description", content: "Emlak, vasıta ve ikinci el ilanlar. Ücretsiz ilan verin, güvenli alın satın." },
-        { property: "og:image", content: `${BASE}/og.jpg` },
+        { property: "og:image", content: DEFAULT_OG_IMAGE },
         { property: "og:image:width", content: "1200" },
         { property: "og:image:height", content: "630" },
         // Twitter / X
         { name: "twitter:card", content: "summary_large_image" },
         { name: "twitter:title", content: "GeldeSat — Türkiye İlan Platformu" },
         { name: "twitter:description", content: "Emlak, vasıta ve ikinci el ilanlar. Ücretsiz ilan verin, güvenli alın satın." },
-        { name: "twitter:image", content: `${BASE}/og.jpg` },
+        { name: "twitter:image", content: DEFAULT_OG_IMAGE },
       ],
       links: [{ rel: "canonical", href: BASE }],
       scripts: [
@@ -92,72 +93,35 @@ export const Route = createFileRoute("/")({
   component: Home,
 });
 
-const QUICK = ["Civic", "3+1", "iPhone", "Kiralık"];
-
-/** Same layout as the app's home: search, category strip, rails, then the newest listings. */
 function Home() {
   const { cats, rails, stats } = Route.useLoaderData();
   const fiyatDusenler = useFlag("fiyat_dususu_vitrini");
-  const nav = useNavigate();
-  const [q, setQ] = useState("");
-
-  function search(e: React.FormEvent) {
-    e.preventDefault();
-    void nav({ to: "/search", search: { q: q.trim() || undefined } });
-  }
-
+  const discovery = useFlag("kesif_v2");
+  const { city } = useNearbyCity();
+  const showcase = rails.featured.some((l) => l.images.length);
   return (
     <div className="mx-auto max-w-6xl px-4">
-      <section className="pb-1 pt-4 sm:pt-8">
-        <h1 className="text-xl font-semibold tracking-tight sm:text-3xl">Emlak, Vasıta ve İkinci El İlanları</h1>
-        <p className="mt-1 text-sm text-muted">
-          {stats.listings > 0 ? `${formatNumber(stats.listings)} yayındaki ilan${stats.cities ? `, ${stats.cities} il` : ""}. ` : ""}
-          Ücretsiz ilan verin, satıcıyla doğrudan konuşun.
-        </p>
-        <form onSubmit={search} className="mt-4 flex gap-2">
-          <div className="relative flex-1">
-            <Search className="pointer-events-none absolute left-3.5 top-1/2 size-4 -translate-y-1/2 text-subtle" />
-            <Input
-              value={q}
-              onChange={(e) => setQ(e.target.value)}
-              className="h-12 rounded-xl bg-surface pl-10 text-[15px]"
-              placeholder="Marka, model, ürün veya ilan no"
-              aria-label="İlan ara"
-            />
-          </div>
-          <Button type="submit" size="lg" className="h-12 rounded-xl px-5">
-            Ara
-          </Button>
-          <Link
-            to="/ilan-ver"
-            className="hidden h-12 items-center gap-1.5 rounded-xl border border-primary/30 bg-primary/10 px-4 text-sm font-semibold text-primary transition-colors hover:bg-primary-solid/15 md:inline-flex"
-          >
-            <Plus className="size-4 stroke-[2.6]" /> Ücretsiz İlan Ver
-          </Link>
-        </form>
-        <div className="mt-2.5 flex flex-wrap gap-1.5">
-          {QUICK.map((t) => (
-            <Link
-              key={t}
-              to="/search"
-              search={{ q: t }}
-              className="rounded-full border border-border bg-surface px-3 py-1 text-xs text-muted transition-colors hover:border-primary hover:text-primary sm:text-sm"
-            >
-              {t}
-            </Link>
-          ))}
+      <section className="pt-4 sm:pt-6">
+        <div className="mb-3 flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
+          <h1 className="text-2xl font-bold tracking-tight text-brand sm:text-3xl">Ne arıyorsunuz?</h1>
+          <p className="text-sm text-muted">
+            {stats.listings > 0 ? `${formatNumber(stats.listings)} ilan${stats.cities ? ` · ${stats.cities} şehir` : ""}` : "Emlak, vasıta ve ikinci el ilanları"}
+          </p>
         </div>
+        <AutocompleteSearchBar className="z-30 md:hidden" />
       </section>
 
       <CategoryStrip roots={cats.roots} counts={cats.counts} />
 
+      {discovery && showcase ? <Showcase title="Vitrin" items={rails.featured} /> : null}
+      {discovery && city ? <NearbyRail /> : null}
       <ListingRail
         title="Acil satılık"
         subtitle="Sahibi hızlı satmak istiyor"
         items={rails.urgent}
         seeAll={{ to: "/search", search: { urgent: "1" } }}
       />
-      <ListingRail title="Vitrin" items={rails.featured} seeAll={{ to: "/search", search: { featured: "1" } }} />
+      {!discovery || !showcase ? <ListingRail title="Vitrin" items={rails.featured} seeAll={{ to: "/search", search: { featured: "1" } }} /> : null}
       {fiyatDusenler && rails.priceDropped?.length ? (
         <ListingRail
           title="Fiyatı düşenler"
@@ -165,7 +129,7 @@ function Home() {
           seeAll={{ to: "/search", search: { priceDropped: "1" } }}
         />
       ) : null}
-      <NearbyRail />
+      {!discovery || !city ? <NearbyRail /> : null}
       <RecentRail />
 
       <LatestFeed initial={rails.latest} pages={rails.latestPages} />
@@ -182,7 +146,7 @@ function CategoryStrip({
 }) {
   return (
     <nav aria-label="Kategoriler" className="-mx-4 overflow-x-auto px-4 py-3 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
-      <ul className="flex gap-1 sm:gap-2 lg:grid lg:grid-cols-[repeat(auto-fill,minmax(104px,1fr))]">
+      <ul className="flex gap-1 sm:gap-2 lg:grid lg:grid-cols-10">
         {roots.map((c) => {
           const { icon: Icon, tint, darkTint } = categoryVisual(c.icon);
           return (
@@ -190,7 +154,7 @@ function CategoryStrip({
               <Link
                 to="/category/$slug"
                 params={{ slug: c.slug }}
-                className="group flex w-[76px] flex-col items-center gap-1.5 rounded-xl p-1 text-center lg:w-full"
+                className="group flex w-[94px] hover:bg-surface flex-col items-center gap-1.5 rounded-xl p-1 text-center lg:w-full"
               >
                 <span
                   className="category-chip-icon grid size-14 place-items-center rounded-[18px] transition-transform group-hover:-translate-y-0.5"
@@ -198,7 +162,7 @@ function CategoryStrip({
                 >
                   <Icon className="size-[26px]" strokeWidth={1.9} />
                 </span>
-                <span className="line-clamp-2 w-full text-xs font-medium leading-tight text-fg">{c.name}</span>
+                <span className="line-clamp-3 w-full text-xs font-medium leading-tight text-fg">{c.name}</span>
                 {counts[c.id] ? <span className="-mt-1 text-[11px] text-subtle">{formatNumber(counts[c.id])}</span> : null}
               </Link>
             </li>
@@ -212,22 +176,30 @@ function CategoryStrip({
 function NearbyRail() {
   const { city, hydrated, locating, locate, setCity } = useNearbyCity();
   const [items, setItems] = useState<Listing[] | null>(null);
+  const [failed, setFailed] = useState(false);
+  const [attempt, setAttempt] = useState(0);
   const [picking, setPicking] = useState(false);
 
   useEffect(() => {
+    setFailed(false);
     if (!city) return setItems(null);
     let alive = true;
     setItems(null);
     searchCatalog({ data: { city, limit: 12, page: 1, sort: "date_desc", skipCount: true } })
       .then((r) => alive && setItems(r.listings))
-      .catch(() => alive && setItems([]));
+      .catch(() => alive && setFailed(true));
     return () => {
       alive = false;
     };
-  }, [city]);
+  }, [city, attempt]);
 
   if (!hydrated) return null;
 
+  if (city && failed) return <div className="my-4 flex flex-wrap items-center gap-3 text-sm" role="alert">
+    {city} ilanları yüklenemedi.
+    <Button variant="outline" size="sm" onClick={() => setAttempt((n) => n+1)}>Tekrar dene</Button>
+    <Button variant="ghost" size="sm" onClick={() => setCity(null)}>Şehri temizle</Button>
+  </div>;
   const picker = (
     <select
       aria-label="Şehrinizi seçin"
@@ -236,7 +208,7 @@ function NearbyRail() {
         setCity(e.target.value || null);
         setPicking(false);
       }}
-      className="h-9 min-w-0 flex-1 rounded-lg border border-border bg-surface px-2 text-sm sm:flex-none"
+      className="h-10 min-w-32 flex-1 rounded-lg border border-border bg-surface px-2 text-sm sm:flex-none"
     >
       <option value="">Şehir seçin</option>
       {TURKEY_CITIES.map((c) => (
@@ -258,7 +230,7 @@ function NearbyRail() {
             <p className="text-sm font-semibold">Yakınınızdaki ilanlar</p>
             <p className="text-xs text-muted">{locating ? "Konumunuz alınıyor…" : "Konumunuzu kullanın veya şehrinizi seçin"}</p>
           </div>
-          <div className="flex w-full gap-2 sm:w-auto">
+          <div className="flex w-full flex-wrap gap-2 sm:w-auto">
             <Button size="sm" variant="outline" disabled={locating} onClick={() => void locate().then((err) => err && toast.error(err))}>
               <LocateFixed className="size-4" /> Konumumu kullan
             </Button>
@@ -280,7 +252,7 @@ function NearbyRail() {
           picking ? (
             picker
           ) : (
-            <button type="button" onClick={() => setPicking(true)} className="inline-flex items-center gap-1 text-xs text-subtle hover:text-fg">
+            <button type="button" onClick={() => setPicking(true)} className="inline-flex min-h-10 items-center gap-1 text-sm text-muted hover:text-fg">
               <MapPin className="size-3.5" /> Şehri değiştir
             </button>
           )
@@ -345,7 +317,7 @@ function LatestFeed({ initial, pages }: { initial: Listing[]; pages: number }) {
 
   return (
     <section className="pb-10 pt-4">
-      <h2 className="mb-2.5 text-[17px] font-semibold tracking-tight sm:text-lg">Yeni ilanlar</h2>
+      <h2 className="mb-2.5 text-xl font-bold tracking-tight sm:text-2xl">Yeni ilanlar</h2>
       {items.length === 0 ? (
         <div className="rounded-[14px] border border-dashed border-border bg-surface p-10 text-center">
           <Sparkles className="mx-auto size-7 text-subtle" />
@@ -358,8 +330,8 @@ function LatestFeed({ initial, pages }: { initial: Listing[]; pages: number }) {
       ) : (
         <>
           <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3 sm:gap-4 lg:grid-cols-4">
-            {items.map((l) => (
-              <ListingCard key={l.id} listing={l} />
+            {items.map((l, i) => (
+              <ListingCard key={l.id} listing={l} priority={i < 4} />
             ))}
           </div>
           {busy ? <CardGridSkeleton count={4} className="mt-2.5 sm:mt-4 sm:grid-cols-3 lg:grid-cols-4" /> : null}

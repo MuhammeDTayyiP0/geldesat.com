@@ -42,7 +42,7 @@ export function Header({ title, subtitle, back = true, onBack, right, large, chi
         {back && !large ? <IconButton icon={ChevronLeft} label="Geri" onPress={goBack} size={40} /> : null}
         <View style={[styles.titles, !back && !large && styles.titlesPad]}>
           {title ? (
-            <Text variant={large ? 'title' : 'subheading'} numberOfLines={1}>
+            <Text variant={large ? 'title' : 'subheading'} numberOfLines={2}>
               {title}
             </Text>
           ) : null}

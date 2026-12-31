@@ -53,18 +53,22 @@ function pinCoords(pin: ListingCard): { lat: number; lng: number } | null {
 
 /** Turkey map showing either province count circles or interactive listing pins/clusters. */
 export function CityMap({
+  initialCity, origin,
   cities,
   pins,
   selectedPinId,
   onBoundsChange,
   onPinSelect,
 }: {
+  initialCity?: string;
+  origin?: {lat: number; lng: number};
   cities: Array<{ city: string; n: number }>;
   pins?: ListingCard[];
   selectedPinId?: string | null;
   onBoundsChange?: (bounds: MapBounds) => void;
   onPinSelect?: (listing: ListingCard) => void;
 }) {
+  const start = useRef(origin ?? (initialCity && Object.hasOwn(CITY_COORDS, initialCity) ? CITY_COORDS[initialCity] : undefined));
   const holder = useRef<HTMLDivElement>(null);
   const mapRef = useRef<LeafletMap | null>(null);
   const layerRef = useRef<LayerGroup | null>(null);
@@ -78,10 +82,14 @@ export function CityMap({
   onPinSelectRef.current = onPinSelect;
 
   useEffect(() => {
+    if (mapReady && mapRef.current && onBoundsChange) onBoundsChange(readMapBounds(mapRef.current));
+  }, [mapReady, onBoundsChange]);
+
+  useEffect(() => {
     let cancelled = false;
     void import("leaflet").then((L) => {
       if (cancelled || !holder.current) return;
-      const map = L.map(holder.current, { center: TURKEY_CENTER, zoom: 6, scrollWheelZoom: false });
+      const map = L.map(holder.current, { center: start.current ?? TURKEY_CENTER, zoom: start.current ? 8 : 5, scrollWheelZoom: false });
       L.tileLayer(TILE_URL, { attribution: TILE_ATTRIBUTION, maxZoom: 18 }).addTo(map);
       const layer = L.layerGroup().addTo(map);
       leafletRef.current = L;

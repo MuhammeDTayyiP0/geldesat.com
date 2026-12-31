@@ -149,14 +149,14 @@ function ComparePage() {
         </div>
       ) : (
         <div className="overflow-x-auto rounded-2xl border border-border bg-surface shadow-card">
-          <table className="w-full min-w-[640px] border-collapse text-left text-sm">
+          <table className="compare-table w-full border-collapse text-left text-sm sm:min-w-[640px]">
             <thead>
               <tr className="border-b border-border align-top">
-                <th scope="col" className="sticky left-0 z-10 w-40 min-w-[140px] bg-surface p-4 text-xs font-semibold uppercase tracking-wider text-subtle">
+                <th scope="col" className="sticky left-0 z-10 sm:w-40 sm:min-w-[140px] bg-surface p-4 text-xs font-semibold uppercase tracking-wider text-subtle">
                   İlanlar ({listings.length})
                 </th>
                 {listings.map((l) => (
-                  <th key={l.id} scope="col" className="min-w-[200px] border-l border-border p-4 font-normal">
+                  <th key={l.id} scope="col" className="sm:min-w-[200px] border-l border-border p-4 font-normal">
                     <div className="space-y-2.5">
                       <div className="relative aspect-[4/3] overflow-hidden rounded-xl bg-elevated">
                         <Link to="/ilan/$slug" params={{ slug: l.slug }} className="block size-full">
@@ -172,7 +172,7 @@ function ComparePage() {
                           type="button"
                           onClick={() => removeCompare(l.id)}
                           aria-label={`${l.title} karşılaştırmadan kaldır`}
-                          className="absolute right-2 top-2 grid size-7 place-items-center rounded-full bg-surface/90 text-fg shadow-sm backdrop-blur hover:bg-surface"
+                          className="absolute right-1 top-1 grid size-9 place-items-center rounded-full bg-surface/90 text-fg shadow-sm backdrop-blur hover:bg-surface"
                         >
                           <X className="size-4" />
                         </button>
@@ -180,19 +180,10 @@ function ComparePage() {
                       <Link
                         to="/ilan/$slug"
                         params={{ slug: l.slug }}
-                        className="line-clamp-2 block text-sm font-semibold leading-snug text-fg hover:text-primary"
+                        className="line-clamp-2 text-sm font-semibold leading-snug text-fg hover:text-primary"
                       >
                         {l.title}
                       </Link>
-                      <Button
-                        type="button"
-                        variant="ghost"
-                        size="sm"
-                        onClick={() => removeCompare(l.id)}
-                        className="h-7 px-2 text-xs text-muted hover:text-danger"
-                      >
-                        <X className="size-3.5" /> Kaldır
-                      </Button>
                     </div>
                   </th>
                 ))}
