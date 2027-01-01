@@ -1,3 +1,4 @@
+import {useLeaveGuard} from "@/components/admin/use-leave-guard";
 import { useState } from "react";
 import { createFileRoute } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
@@ -30,6 +31,7 @@ function BroadcastPage() {
   const linkInvalid = Boolean(trimmedLink && (!trimmedLink.startsWith("/") || trimmedLink.startsWith("//")));
   const valid = title.trim().length >= 2 && body.trim().length >= 2 && !linkInvalid;
 
+  useLeaveGuard(Boolean(title || body || link));
   async function send() {
     const ok = await confirm({
       title: "Duyuru gönderilsin mi?",
@@ -58,7 +60,7 @@ function BroadcastPage() {
   return (
     <div className="mx-auto max-w-[1200px]">
       <PageHeader icon={Megaphone} title="Duyurular" description="Üye gruplarına uygulama içi bildirim ve mobil anlık bildirim gönderin." />
-      <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_340px]">
+      <div className="ws-broadcast grid gap-4 lg:grid-cols-[minmax(0,1fr)_340px]">
         <Card>
           <CardHead title="Yeni duyuru" description="Önce yalnızca yöneticilere göndererek deneyebilirsiniz." />
           <div className="space-y-4 p-4">

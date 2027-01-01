@@ -1,6 +1,7 @@
+import {useWorkspace} from "@/components/admin/workspace";
 import { useEffect, useState } from "react";
 import { createFileRoute } from "@tanstack/react-router";
-import { keepPreviousData, useQuery } from "@tanstack/react-query";
+import { useQuery } from "@tanstack/react-query";
 import { Check, ExternalLink, Inbox, LayoutList, Pencil, Plus, Store, Trash2, User, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { BUSINESS_TYPE_LABELS, type BusinessType } from "@/lib/account-type";
@@ -73,13 +74,14 @@ const APP_STATUS_META: Record<string, { label: string; tone: "warn" | "ok" | "da
 };
 
 function StoresPage() {
+  const {v2}=useWorkspace();
   const search = Route.useSearch();
   const navigate = Route.useNavigate();
   const tab = search.tab ?? "stores";
   const set = (patch: Partial<Search>, resetPage = true) =>
     void navigate({ search: (prev) => ({ ...prev, ...(resetPage ? { page: undefined } : {}), ...patch }), replace: true });
   const filter = { q: tab === "stores" ? search.q : undefined, plan: tab === "stores" ? search.plan : undefined, page: tab === "stores" ? (search.page ?? 1) : 1, pageSize: 25 };
-  const query = useQuery({ queryKey: ["admin", "stores", filter], queryFn: () => adminListStores({ data: filter }), placeholderData: keepPreviousData });
+  const query = useQuery({ queryKey: ["admin", "stores", filter], queryFn: () => adminListStores({ data: filter }) });
   const appsFilter = {
     status: tab === "applications" ? (search.status ?? "ALL") : ("PENDING" as const),
     q: tab === "applications" ? search.q : undefined,
@@ -89,7 +91,6 @@ function StoresPage() {
   const appsQuery = useQuery({
     queryKey: ["admin", "store-applications", appsFilter],
     queryFn: () => adminListStoreApplications({ data: appsFilter }),
-    placeholderData: keepPreviousData,
   });
   const [editing, setEditing] = useState<AdminStoreRow | "new" | null>(null);
   const { openUser } = useSheets();
@@ -116,6 +117,10 @@ function StoresPage() {
           </Button>
         }
       />
+      {v2&&<div className="mb-5 grid gap-3 sm:grid-cols-3">
+      <button onClick={()=>set({tab:"stores",q:undefined,plan:undefined})} className="ws-panel p-5 text-left"><span className="text-sm text-muted">Mağaza sonuçları</span><strong className="block text-2xl">{query.data?.total??"—"}</strong></button>
+      {(["PENDING","APPROVED"] as const).map(status=><button key={status} onClick={()=>set({tab:"applications",status,q:undefined})} className="ws-panel p-5 text-left"><span className="text-sm text-muted">{status==="PENDING"?"Karar bekleyen başvurular":"Onaylanan başvurular"}</span><strong className="block text-2xl">{(status==="PENDING"?appsQuery.data?.totals.pending:appsQuery.data?.totals.approved)??"—"}</strong></button>)}
+      </div>}
       <Card>
         <TabBar
           value={tab}

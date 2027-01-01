@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { createFileRoute } from "@tanstack/react-router";
-import { keepPreviousData, useQuery } from "@tanstack/react-query";
+import { useQuery } from "@tanstack/react-query";
 import { Star, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
@@ -33,11 +33,11 @@ function ReviewsPage() {
   const set = (patch: Partial<Search>, resetPage = true) =>
     void navigate({ search: (prev) => ({ ...prev, ...(resetPage ? { page: undefined } : {}), ...patch }), replace: true });
   const filter = { q: search.q, rating: search.rating ?? 0, page: search.page ?? 1, pageSize: 25 };
-  const query = useQuery({ queryKey: ["admin", "reviews", filter], queryFn: () => adminListReviews({ data: filter }), placeholderData: keepPreviousData });
+  const query = useQuery({ queryKey: ["admin", "reviews", filter], queryFn: () => adminListReviews({ data: filter }) });
   const { openUser, openListing } = useSheets();
-  const { run } = useRunner();
+  const { run, busy } = useRunner();
   const { prompt } = useConfirm();
-  const [selected, setSelected] = useState<Set<string>>(new Set());
+  const [selection, setSelected] = useState<Set<string>>(new Set());
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
   useEffect(() => {
     setSelected(new Set());
@@ -50,6 +50,7 @@ function ReviewsPage() {
     }
   }, [lastPage, filter.page, navigate]);
   const rows = query.data?.rows ?? [];
+  const selected = new Set(rows.filter(r => selection.has(r.id)).map(r => r.id));
   const dist = query.data?.distribution ?? {};
   const total = Object.values(dist).reduce((a, b) => a + b, 0);
   const avg = total ? Object.entries(dist).reduce((a, [r, c]) => a + Number(r) * c, 0) / total : 0;
@@ -237,7 +238,7 @@ function ReviewsPage() {
       </Card>
 
       <BulkBar count={selected.size} onClear={() => setSelected(new Set())}>
-        <BulkButton danger onClick={() => void remove([...selected])}>
+        <BulkButton danger disabled={busy} onClick={() => void remove([...selected])}>
           <Trash2 className="size-3.5" /> Seçilenleri sil
         </BulkButton>
       </BulkBar>

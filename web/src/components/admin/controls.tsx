@@ -1,3 +1,5 @@
+import {useWorkspace} from "./workspace";
+import {Records,SavedViews} from "./v2/Records";
 import { ConfirmContext, useDebounced, type DialogState, type ConfirmOptions, type PromptOptions } from "./dialog-hooks";
 import * as DialogPrimitive from "@radix-ui/react-dialog";
 import { errorText } from "@/lib/error-text";
@@ -21,6 +23,8 @@ export function PageHeader({
   actions?: ReactNode;
   icon?: React.ComponentType<{ className?: string }>;
 }) {
+  const {v2}=useWorkspace();
+  if(v2)return <><div className="ws-heading"><div><h1>{title}</h1>{description&&<p>{description}</p>}</div>{actions&&<div className="flex flex-wrap items-center gap-2">{actions}</div>}</div><SavedViews/></>
   return (
     <div className="mb-5 flex flex-wrap items-end justify-between gap-3">
       <div className="flex min-w-0 items-start gap-3">
@@ -41,7 +45,7 @@ export function PageHeader({
 
 export function Card({ className, children, ...props }: React.HTMLAttributes<HTMLDivElement>) {
   return (
-    <div className={cn("rounded-xl border border-border bg-surface shadow-xs", className)} {...props}>
+    <div data-card="" className={cn("rounded-xl border border-border bg-surface shadow-xs", className)} {...props}>
       {children}
     </div>
   );
@@ -132,6 +136,8 @@ export function StatCard({
     violet: "bg-violet-500/10 text-violet",
   };
   const Comp = onClick ? "button" : "div";
+  const {v2}=useWorkspace();
+  if(v2)return <Comp onClick={onClick} className="ws-stat"><div className="mb-2 flex items-center gap-2 text-xs font-medium text-muted">{Icon&&<Icon className="size-4"/>}{label}</div><strong>{value}</strong>{hint&&<span className="text-xs text-muted">{hint}</span>}</Comp>
   return (
     <Comp
       type={onClick ? "button" : undefined}
@@ -534,6 +540,8 @@ export function BulkButton({ children, onClick, danger, disabled }: { children: 
 /* ───────────────────────────── Table ───────────────────────────── */
 
 export function Table({ children, className }: { children: ReactNode; className?: string }) {
+  const {v2}=useWorkspace();
+  if(v2)return <Records>{children}</Records>;
   return (
     <div className={cn("overflow-x-auto", className)}>
       <table className="admin-records w-full border-collapse text-left text-sm md:min-w-[720px]">{children}</table>
@@ -855,11 +863,12 @@ export function MiniStat({ label, value, tone }: { label: string; value: ReactNo
 
 export function TabBar<T extends string>({ value, onChange, items }: { value: T; onChange: (v: T) => void; items: Array<{ value: T; label: string; count?: number }> }) {
   return (
-    <div className="flex gap-1 overflow-x-auto border-b border-border px-4 [scrollbar-width:none]">
+    <div data-tabs="" className="flex gap-1 overflow-x-auto border-b border-border px-4 [scrollbar-width:none]">
       {items.map((item) => (
         <button
           key={item.value}
           type="button"
+          aria-pressed={value===item.value}
           onClick={() => onChange(item.value)}
           className={cn(
             "-mb-px inline-flex shrink-0 items-center gap-1.5 border-b-2 px-2.5 py-2.5 text-sm font-medium transition-colors",

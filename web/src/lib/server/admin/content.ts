@@ -10,13 +10,13 @@ import { clearSiteSettingsCache, loadSiteSettings } from "../catalog";
 import { mailConfigured } from "../mail";
 import { mediaStorageCheck } from "../r2.server";
 import { safeRedirect } from "@/lib/auth/sign-in-gate";
-import { adminMiddleware, audit, likeTerm, paged, paging, PageInput, ts, Where } from "./common";
+import { adminMiddleware, catalogMiddleware, technicalMiddleware, audit, likeTerm, paged, paging, PageInput, ts, Where } from "./common";
 import { mapAudit } from "./dashboard";
 
 /* ───────────────────────────── Pages ───────────────────────────── */
 
 export const adminListPages = createServerFn({ method: "GET" })
-  .middleware([adminMiddleware])
+  .middleware([catalogMiddleware])
   .handler(async () => {
     const sql = await getSql();
     const rows = await sql.query<{ slug: string; title: string; body: string }>("select slug, title, body from legal_pages order by title");
@@ -24,7 +24,7 @@ export const adminListPages = createServerFn({ method: "GET" })
   });
 
 export const adminLegalRevisions = createServerFn({ method: "POST" })
-  .middleware([adminMiddleware])
+  .middleware([catalogMiddleware])
   .validator(z.object({ slug: z.string().trim().min(1).max(80) }))
   .handler(async ({ data }) => {
     const sql = await getSql();
@@ -58,7 +58,7 @@ export const adminLegalRevisions = createServerFn({ method: "POST" })
 const LINKED_PAGES = new Set(["hakkimizda", "iletisim", "kvkk", "gizlilik", "cerez", "kullanim", "uyelik"]);
 
 export const adminSavePage = createServerFn({ method: "POST" })
-  .middleware([adminMiddleware])
+  .middleware([catalogMiddleware])
   .validator(
     z.object({
       originalSlug: z.string().max(80).optional(),
@@ -104,7 +104,7 @@ export const adminSavePage = createServerFn({ method: "POST" })
   });
 
 export const adminDeletePage = createServerFn({ method: "POST" })
-  .middleware([adminMiddleware])
+  .middleware([catalogMiddleware])
   .validator(z.object({ slug: z.string().max(80) }))
   .handler(async ({ context, data }) => {
     if (LINKED_PAGES.has(data.slug)) {
@@ -415,7 +415,7 @@ export const adminListAudit = createServerFn({ method: "POST" })
     const { limit, offset } = paging(data.page, data.pageSize);
     const [rows, count, admins] = await Promise.all([
       sql.query<Record<string, unknown>>(
-        `select a.*, coalesce(p.display_name, 'Yönetici') as admin_name ${from} ${w.sql} order by a.created_at desc limit ${limit} offset ${offset}`,
+        `select a.*, coalesce(p.display_name, 'Yönetici') as admin_name ${from} ${w.sql} order by a.created_at desc, a.id limit ${limit} offset ${offset}`,
         w.params,
       ),
       sql.query<{ n: number }>(`select count(*) as n ${from} ${w.sql}`, w.params),
@@ -451,7 +451,7 @@ const TABLES = [
 ] as const;
 
 export const adminSystemInfo = createServerFn({ method: "GET" })
-  .middleware([adminMiddleware])
+  .middleware([technicalMiddleware])
   .handler(async () => {
     const sql = await getSql();
     const safe = async <T>(fn: () => Promise<T>, fallback: T): Promise<T> => {

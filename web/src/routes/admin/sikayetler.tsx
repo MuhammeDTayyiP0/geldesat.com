@@ -1,6 +1,7 @@
+import {useWorkspace} from "@/components/admin/workspace";
 import { useEffect, useState } from "react";
 import { createFileRoute } from "@tanstack/react-router";
-import { keepPreviousData, useQuery } from "@tanstack/react-query";
+import { useQuery } from "@tanstack/react-query";
 import { Ban, Check, ExternalLink, MessageCircle, MessageSquareWarning, PanelRightOpen, RotateCcw, ShieldX, User } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { photoSrc } from "@/lib/images";
@@ -29,22 +30,24 @@ export const Route = createFileRoute("/admin/sikayetler")({
 });
 
 function ReportsPage() {
+  const {v2}=useWorkspace();
   const search = Route.useSearch();
   const navigate = Route.useNavigate();
   const set = (patch: Partial<Search>, resetPage = true) =>
     void navigate({ search: (prev) => ({ ...prev, ...(resetPage ? { page: undefined } : {}), ...patch }), replace: true });
   const filter = { status: search.status ?? "OPEN", kind: search.kind ?? "all", sort: search.sort ?? "newest", q: search.q, page: search.page ?? 1, pageSize: 20 } as const;
-  const query = useQuery({ queryKey: ["admin", "reports", filter], queryFn: () => adminListReports({ data: filter }), placeholderData: keepPreviousData });
-  const [selected, setSelected] = useState<Set<string>>(new Set());
+  const query = useQuery({ queryKey: ["admin", "reports", filter], queryFn: () => adminListReports({ data: filter }) });
+  const [selection, setSelected] = useState<Set<string>>(new Set());
   useEffect(() => setSelected(new Set()), [filter.status, filter.kind, filter.sort, filter.q, filter.page]);
   // After the last reports of a page are closed, step back to one that has some.
   const lastPage = query.data?.pages;
   useEffect(() => {
     if (lastPage && filter.page > lastPage) void navigate({ search: (prev) => ({ ...prev, page: lastPage > 1 ? lastPage : undefined }), replace: true });
   }, [lastPage, filter.page, navigate]);
-  const { run } = useRunner();
+  const { run, busy } = useRunner();
   const { prompt } = useConfirm();
   const rows = query.data?.rows ?? [];
+  const selected = new Set(rows.filter(r => selection.has(r.id) && r.status === "OPEN").map(r => r.id));
   const openRows = rows.filter((r) => r.status === "OPEN");
   const totals = query.data?.totals;
 
@@ -65,6 +68,7 @@ function ReportsPage() {
   return (
     <div className="mx-auto max-w-[1200px]">
       <PageHeader icon={MessageSquareWarning} title="Şikayetler" description="Üyelerin ilan ve mesajlaşma şikayetlerini inceleyin; ilanı kaldırın veya kullanıcıyı askıya alın." />
+      {v2&&<div className="ws-panel mb-4 flex flex-wrap items-center justify-between gap-3 p-4"><div className="text-sm"><strong>{totals?.OPEN??"—"} açık şikâyet</strong><p className="text-xs text-muted">Bu sayfada {openRows.filter(r=>Date.now()-new Date(r.created_at).getTime()>86400000).length} kayıt 24 saati geçti.</p></div><Button variant="outline" size="sm" onClick={()=>set({status:"OPEN",sort:"oldest",kind:"all",q:undefined})}>En eski şikâyetleri incele</Button></div>}
       <div className="flex flex-wrap items-center gap-2">
         <Segmented
           value={filter.status}
@@ -121,7 +125,7 @@ function ReportsPage() {
         </div>
       ) : null}
 
-      <div className="mt-3 space-y-3">
+      <div className="ws-reports mt-3 space-y-3">
         {query.isError && query.data ? <InlineQueryError error={query.error} onRetry={() => void query.refetch()} /> : null}
         {query.error && !query.data ? (
           <Card>
@@ -160,12 +164,12 @@ function ReportsPage() {
       ) : null}
 
       <BulkBar count={selected.size} onClear={() => setSelected(new Set())}>
-        <BulkButton onClick={() => void closeSelected(false)}>
+        <BulkButton disabled={busy} onClick={() => void closeSelected(false)}>
           <Check className="size-3.5" /> Kapat
         </BulkButton>
         <BulkButton
           danger
-          disabled={!rows.some((r) => selected.has(r.id) && r.kind === "listing" && r.listing_id)}
+          disabled={busy || !rows.some((r) => selected.has(r.id) && r.kind === "listing" && r.listing_id)}
           onClick={() => void closeSelected(true)}
         >
           <ShieldX className="size-3.5" /> Kapat + ilanları kaldır
@@ -179,6 +183,7 @@ function ReportCard({ report: r, selected, onSelect }: { report: AdminReportRow;
   const { run, busy } = useRunner();
   const { prompt, confirm } = useConfirm();
   const { openListing, openUser } = useSheets();
+  const {scope}=useWorkspace();
   const open = r.status === "OPEN";
   const ls = r.listing_status ? listingStatus(r.listing_status, r.listing_expires_at) : null;
 
@@ -316,7 +321,7 @@ function ReportCard({ report: r, selected, onSelect }: { report: AdminReportRow;
                 <ShieldX className="size-4" /> İlanı kaldır ve kapat
               </Button>
             ) : null}
-            {r.reported_user_id && !r.reported_user_banned && r.reported_user_role !== "ADMIN" ? (
+            {scope==="owner" && r.reported_user_id && !r.reported_user_banned && r.reported_user_role !== "ADMIN" ? (
               <Button size="sm" variant="outline" className="text-danger" disabled={busy} onClick={() => void ban()}>
                 <Ban className="size-4" /> Kullanıcıyı askıya al
               </Button>

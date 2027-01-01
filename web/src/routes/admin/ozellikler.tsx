@@ -1,3 +1,4 @@
+import {useWorkspace} from "@/components/admin/workspace";
 import { useMemo, useState } from "react";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
@@ -199,6 +200,7 @@ function AttributesPage() {
 }
 
 function AttributeModal({ attr, onClose }: { attr: AdminAttribute | null; onClose: () => void }) {
+  const {v2}=useWorkspace();
   const { run, busy } = useRunner();
   const { confirm } = useConfirm();
   const [name, setName] = useState(attr?.name ?? "");
@@ -271,6 +273,7 @@ function AttributeModal({ attr, onClose }: { attr: AdminAttribute | null; onClos
         <Field label="Özellik adı" hint="İlan formunda ve filtrelerde bu adla görünür; ilan değerleri de bu adla saklanır.">
           <input value={name} onChange={(e) => setName(e.target.value)} maxLength={60} className={inputClass} autoFocus />
         </Field>
+        {v2&&<div className="rounded-xl border border-border bg-bg p-4"><p className="mb-3 text-xs font-semibold text-muted">İlan formu önizlemesi</p><Field label={name||"Özellik adı"}>{needsOptions||type==="BOOLEAN"?<select className={inputClass} multiple={type==="MULTI"} key={type}>{(type==="BOOLEAN"?["Evet","Hayır"]:optionList).map(o=><option key={o}>{o}</option>)}</select>:<input type={type==="NUMBER"?"number":"text"} placeholder={type==="NUMBER"?unit:"Değer girin"} className={inputClass}/>}</Field></div>}
         {renamed ? (
           <label className="flex items-start gap-2 rounded-lg border border-warn/30 bg-warn/5 p-3 text-xs">
             <input type="checkbox" checked={migrate} onChange={(e) => setMigrate(e.target.checked)} className="mt-0.5 size-4 accent-primary" />

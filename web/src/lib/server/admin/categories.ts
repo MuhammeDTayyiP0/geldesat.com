@@ -3,7 +3,7 @@ import { z } from "zod";
 import { getSql, type Sql } from "@/lib/db";
 import { asJson, num, slugify } from "@/lib/utils";
 import { clearCategoryCache } from "../category-cache";
-import { adminMiddleware, audit } from "./common";
+import { catalogMiddleware, categoryReadMiddleware, audit } from "./common";
 
 type QuerySql = Pick<Sql, "query">;
 
@@ -24,7 +24,7 @@ export type AdminCategory = {
 
 /** The whole tree with per-node counts; the client sums subtrees. */
 export const adminCategoryTree = createServerFn({ method: "GET" })
-  .middleware([adminMiddleware])
+  .middleware([categoryReadMiddleware])
   .handler(async () => {
     const sql = await getSql();
     const [rows, counts, attrs] = await Promise.all([
@@ -112,7 +112,7 @@ export type CategoryAttribute = {
 };
 
 export const adminCategoryDetail = createServerFn({ method: "POST" })
-  .middleware([adminMiddleware])
+  .middleware([catalogMiddleware])
   .validator(z.object({ id: z.string().max(200) }))
   .handler(async ({ data }) => {
     const sql = await getSql();
@@ -189,7 +189,7 @@ export type AdminCategoryDetail = Awaited<ReturnType<typeof adminCategoryDetail>
 
 /** Adds one or many children (one name per line) at the end of `parentId`. */
 export const adminCreateCategories = createServerFn({ method: "POST" })
-  .middleware([adminMiddleware])
+  .middleware([catalogMiddleware])
   .validator(
     z.object({
       parentId: z.string().max(200).nullable(),
@@ -259,7 +259,7 @@ export const adminCreateCategories = createServerFn({ method: "POST" })
   });
 
 export const adminUpdateCategory = createServerFn({ method: "POST" })
-  .middleware([adminMiddleware])
+  .middleware([catalogMiddleware])
   .validator(
     z.object({
       id: z.string().max(200),
@@ -315,7 +315,7 @@ export const adminUpdateCategory = createServerFn({ method: "POST" })
 
 /** Moves a category (with its subtree) under `parentId` at position `index` among its new siblings. */
 export const adminMoveCategory = createServerFn({ method: "POST" })
-  .middleware([adminMiddleware])
+  .middleware([catalogMiddleware])
   .validator(
     z.object({
       id: z.string().max(200),
@@ -355,7 +355,7 @@ export const adminMoveCategory = createServerFn({ method: "POST" })
 
 /** Sets the full order of a parent's children. */
 export const adminReorderCategories = createServerFn({ method: "POST" })
-  .middleware([adminMiddleware])
+  .middleware([catalogMiddleware])
   .validator(
     z.object({
       parentId: z.string().max(200).nullable(),
@@ -410,7 +410,7 @@ export const adminReorderCategories = createServerFn({ method: "POST" })
  * subtree must be moved to `moveListingsTo` first (same transaction).
  */
 export const adminDeleteCategory = createServerFn({ method: "POST" })
-  .middleware([adminMiddleware])
+  .middleware([catalogMiddleware])
   .validator(z.object({ id: z.string().max(200), moveListingsTo: z.string().max(200).optional() }))
   .handler(async ({ context, data }) => {
     const sql = await getSql();
@@ -450,7 +450,7 @@ export const adminDeleteCategory = createServerFn({ method: "POST" })
 
 /** Moves every listing of a subtree into another category (merge without deleting). */
 export const adminMoveCategoryListings = createServerFn({ method: "POST" })
-  .middleware([adminMiddleware])
+  .middleware([catalogMiddleware])
   .validator(z.object({ fromId: z.string().max(200), toId: z.string().max(200), includeSubtree: z.boolean().default(true) }))
   .handler(async ({ context, data }) => {
     const sql = await getSql();
@@ -471,7 +471,7 @@ export const adminMoveCategoryListings = createServerFn({ method: "POST" })
 
 /** Replaces the attributes attached directly to a category. */
 export const adminSetCategoryAttributes = createServerFn({ method: "POST" })
-  .middleware([adminMiddleware])
+  .middleware([catalogMiddleware])
   .validator(
     z.object({
       categoryId: z.string().max(200),

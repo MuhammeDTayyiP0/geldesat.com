@@ -1,6 +1,9 @@
+import {useWorkspace} from "@/components/admin/workspace";
+import {Timeline} from "@/components/admin/v2/Views";
+import {ExportAll} from "@/components/admin/ExportAll";
 import { Fragment, useEffect, useState } from "react";
 import { createFileRoute } from "@tanstack/react-router";
-import { keepPreviousData, useQuery } from "@tanstack/react-query";
+import { useQuery } from "@tanstack/react-query";
 import { ChevronDown, ChevronRight, Download, History, RefreshCw } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
@@ -31,6 +34,8 @@ export const Route = createFileRoute("/admin/kayitlar")({
 });
 
 function AuditPage() {
+  const {v2}=useWorkspace();
+  const [visual,setVisual]=useState(true);
   const search = Route.useSearch();
   const navigate = Route.useNavigate();
   const set = (patch: Partial<Search>, resetPage = true) =>
@@ -45,7 +50,7 @@ function AuditPage() {
     page: search.page ?? 1,
     pageSize: 50,
   };
-  const q = useQuery({ queryKey: ["admin", "audit", filter], queryFn: () => adminListAudit({ data: filter }), placeholderData: keepPreviousData });
+  const q = useQuery({ queryKey: ["admin", "audit", filter], queryFn: () => adminListAudit({ data: filter }) });
   const lastPage = q.data?.pages;
   useEffect(() => {
     if (lastPage && filter.page > lastPage) {
@@ -57,11 +62,11 @@ function AuditPage() {
   const rows = q.data?.rows ?? [];
   const hasFilters = Boolean(search.q || search.type || search.admin || search.targetId || search.from || search.to);
 
-  function exportCsv() {
+  function exportCsv(records:typeof rows = rows) {
     downloadCsv(
       `islem-kayitlari-${new Date().toISOString().slice(0, 10)}.csv`,
       ["Zaman", "Yönetici", "İşlem", "Hedef Türü", "Hedef ID", "Özet"],
-      rows.map((e) => [e.created_at, e.admin_name, e.action, e.target_type, e.target_id, e.summary]),
+      records.map((e) => [e.created_at, e.admin_name, e.action, e.target_type, e.target_id, e.summary]),
     );
   }
 
@@ -76,9 +81,11 @@ function AuditPage() {
             <Button size="sm" variant="outline" onClick={() => void q.refetch()} disabled={q.isFetching}>
               <RefreshCw className={cn("size-4", q.isFetching && "animate-spin")} /> Yenile
             </Button>
-            <Button size="sm" variant="outline" onClick={exportCsv} disabled={!rows.length}>
+            <Button size="sm" variant="outline" onClick={()=>exportCsv()} disabled={!rows.length}>
               <Download className="size-4" /> CSV (bu sayfa)
             </Button>
+          {v2&&<div className="ws-segments"><button aria-pressed={visual} onClick={()=>setVisual(true)}>Zaman çizelgesi</button><button aria-pressed={!visual} onClick={()=>setVisual(false)}>Liste</button></div>}
+          <ExportAll disabled={!rows.length} load={page=>adminListAudit({data:{...filter,page,pageSize:200}})} id={r=>r.id} save={exportCsv}/>
           </>
         }
       />
@@ -142,6 +149,8 @@ function AuditPage() {
             title={hasFilters ? "Eşleşen kayıt yok" : "Kayıt yok"}
             description={hasFilters ? "Filtreleri değiştirin veya temizleyin." : "Yönetici işlemleri burada görünür."}
           />
+        ) : v2&&visual ? (
+           <Timeline rows={rows} />
         ) : (
           <Table>
             <thead>

@@ -1,3 +1,5 @@
+import { scopes, scopeNames, type Scope } from "@/lib/admin-access";
+import {useWorkspace} from "./workspace";
 import { useEffect, useState } from "react";
 import { Link } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
@@ -29,6 +31,7 @@ import {
   adminNotifyUser,
   adminRevokeSessions,
   adminSetUserRole,
+  adminSellerSummary,
   adminUnbanUser,
   adminCancelUserDeletion,
   adminSetUserNote,
@@ -43,9 +46,24 @@ import { AuditList } from "./AuditList";
 import { Avatar, ErrorState, Field, inputClass, KeyValue, Menu, MenuItem, MenuSeparator, MiniStat, Modal, Pill, SheetHeader, Spinner, TabBar, textareaClass, Thumb, useConfirm } from "./ui";
 
 export function UserSheetBody({ id, canGoBack }: { id: string; canGoBack: boolean }) {
+  const {scope}=useWorkspace();
+  if(scope==="moderator")return <SellerSummary id={id} canGoBack={canGoBack}/>;
+  return <AccountDetails id={id} canGoBack={canGoBack}/>;
+}
+
+function SellerSummary({id,canGoBack}:{id:string;canGoBack:boolean}){
+ const {back,close}=useSheets()
+ const q=useQuery({queryKey:["admin","seller-summary",id],queryFn:()=>adminSellerSummary({data:{userId:id}})})
+ const u=q.data
+ return <><SheetHeader onClose={close}>{canGoBack&&<button onClick={back} aria-label="Geri"><ArrowLeft size={18}/></button>} Üye özeti</SheetHeader>
+ <div className="space-y-4 p-6">{q.error?<ErrorState error={q.error} onRetry={()=>void q.refetch()}/>:u?<><h2 className="text-xl font-semibold">{u.name}</h2><p>{u.banned?"Askıda":"Üyelik tarihi "+dateTime(u.created)}</p><p>{u.total} ilan · {u.rejected} reddedilen</p><Link className="text-primary" onClick={close} to="/admin/ilanlar" search={{userId:id}}>İlanları incele</Link></>:<Spinner/>}</div></>
+}
+
+function AccountDetails({id,canGoBack}:{id:string;canGoBack:boolean}){
+  const {scope}=useWorkspace()
   const { back, close, openListing, openUser } = useSheets();
   const { confirm } = useConfirm();
-  const query = useQuery({ queryKey: ["admin", "user", id], queryFn: () => adminUserDetail({ data: { userId: id } }) });
+  const query = useQuery({ queryKey: ["admin", "user", id, scope], queryFn: () => adminUserDetail({ data: { userId: id } }) });
   const [tab, setTab] = useState<"overview" | "listings" | "sessions" | "reviews" | "history">("overview");
   const [modal, setModal] = useState<null | "edit" | "credits" | "notify">(null);
   const [noteDirty, setNoteDirty] = useState(false);
@@ -113,10 +131,10 @@ export function UserSheetBody({ id, canGoBack }: { id: string; canGoBack: boolea
           <div className="min-w-0 flex-1">
             <div className="flex flex-wrap items-center gap-1.5">
               <h2 className="text-lg font-bold">{u.display_name || "İsimsiz üye"}</h2>
-              {u.role === "ADMIN" ? <Pill tone="ink">Yönetici</Pill> : null}
+              {u.role === "ADMIN" ? <Pill tone="ink">{scopeNames[u.scope]}</Pill> : null}
               {u.banned_at ? <Pill tone="danger">Askıda</Pill> : null}
               {u.deletion_requested_at ? <Pill tone="warn">Silinme sürecinde</Pill> : null}
-              {d.store ? (
+              {scope==="owner" && d.store ? (
                 <Link to="/admin/magazalar" search={{ q: d.store.name }} onClick={close} className="inline-flex">
                   <Pill tone="violet" className="hover:opacity-80">
                     Mağaza: {d.store.name}
@@ -154,10 +172,10 @@ export function UserSheetBody({ id, canGoBack }: { id: string; canGoBack: boolea
         }}
         items={[
           { value: "overview", label: "Genel" },
-          { value: "listings", label: "İlanlar", count: u.listing_count },
-          { value: "sessions", label: "Oturumlar", count: d.sessions.length },
-          { value: "reviews", label: "Yorum & şikayet", count: d.reviews.length + d.reportsAgainst.length },
-          { value: "history", label: "Geçmiş", count: d.log.length },
+          ...(scope!=="finance"?[{ value: "listings" as const, label: "İlanlar", count: u.listing_count }]:[]),
+          ...(scope==="owner"?[{ value: "sessions" as const, label: "Oturumlar", count: d.sessions.length }]:[]),
+          ...(scope!=="finance"?[{ value: "reviews" as const, label: "Yorum & şikayet", count: d.reviews.length + d.reportsAgainst.length }]:[]),
+          ...(scope==="owner"?[{ value: "history" as const, label: "Geçmiş", count: d.log.length }]:[]),
         ]}
       />
 
@@ -190,7 +208,7 @@ export function UserSheetBody({ id, canGoBack }: { id: string; canGoBack: boolea
               />
               {u.bio ? <p className="mt-3 whitespace-pre-wrap border-t border-border pt-3 text-sm text-muted">{u.bio}</p> : null}
             </section>
-            <AdminNote user={u} onDirtyChange={setNoteDirty} />
+            {scope!=="finance"&&<AdminNote user={u} onDirtyChange={setNoteDirty} />}
             {d.creditLedger.length ? (
               <section className="rounded-xl border border-border bg-surface p-4">
                 <h3 className="mb-2 text-xs font-semibold uppercase tracking-wide text-muted">Son kredi hareketleri</h3>
@@ -352,12 +370,13 @@ function UserActionBar({ detail, onModal }: { detail: AdminUserDetail; onModal: 
     await run(() => adminUnbanUser({ data: { userId: u.user_id, restoreListings: true } }), (r) => `Askı kaldırıldı; ${r.restoredListings} ilan geri yüklendi.`);
   }
 
-  async function setRole(role: "ADMIN" | "USER") {
+  const {scope:myScope}=useWorkspace();
+  async function setRole(role: "ADMIN" | "USER",scope?:Scope) {
     const password = await prompt({
       title: role === "ADMIN" ? "Yönetici yetkisi verilsin mi?" : "Yönetici yetkisi kaldırılsın mı?",
       body:
         role === "ADMIN"
-          ? `${u.display_name} tüm yönetim paneline ve üyelerin verilerine erişebilecek. Onaylamak için kendi şifrenizi girin; yalnızca Google ile giriş yapıyorsanız boş bırakın (son 30 dakika içinde giriş yapmış olmalısınız).`
+          ? `${u.display_name} için görev değişecek (${scope ? scopeNames[scope] : ""}). Onaylamak için kendi şifrenizi girin; yalnızca Google ile giriş yapıyorsanız boş bırakın (son 30 dakika içinde giriş yapmış olmalısınız).`
           : `${u.display_name} artık yönetim paneline giremeyecek. Onaylamak için kendi şifrenizi girin; yalnızca Google ile giriş yapıyorsanız boş bırakın (son 30 dakika içinde giriş yapmış olmalısınız).`,
       label: "Şifreniz",
       inputType: "password",
@@ -367,7 +386,7 @@ function UserActionBar({ detail, onModal }: { detail: AdminUserDetail; onModal: 
       danger: role === "ADMIN",
     });
     if (password == null) return;
-    await run(() => adminSetUserRole({ data: { userId: u.user_id, role, password: password || undefined } }), "Rol güncellendi.");
+    await run(() => adminSetUserRole({ data: { userId: u.user_id, role, scope, password: password || undefined } }), "Rol güncellendi.");
   }
 
   async function cancelDeletion() {
@@ -400,6 +419,7 @@ function UserActionBar({ detail, onModal }: { detail: AdminUserDetail; onModal: 
     if (r) close();
   }
 
+  if(myScope!=="owner")return <div className="p-4">{myScope==="finance"? <Button disabled={isSelf} onClick={()=>onModal("credits")}>Kredi tanımla</Button> : <Button onClick={()=>onModal("notify")}>Bildirim gönder</Button>}</div>
   return (
     <div className="flex flex-wrap items-center gap-2 border-b border-border bg-surface px-5 py-2.5">
       {u.banned_at ? (
@@ -422,15 +442,10 @@ function UserActionBar({ detail, onModal }: { detail: AdminUserDetail; onModal: 
       </a>
       <div className="ml-auto">
         <Menu>
-          {u.role === "ADMIN" ? (
-            <MenuItem icon={ShieldOff} disabled={isSelf} onSelect={() => void setRole("USER")}>
-              Yönetici yetkisini kaldır{isSelf ? " (kendi hesabınız)" : ""}
-            </MenuItem>
-          ) : (
-            <MenuItem icon={ShieldCheck} onSelect={() => void setRole("ADMIN")} disabled={Boolean(u.banned_at || u.deletion_requested_at)}>
-              Yönetici yap
-            </MenuItem>
-          )}
+          {myScope==="owner" && !isSelf && <>
+            {u.role==="ADMIN" && <MenuItem icon={ShieldOff} onSelect={()=>void setRole("USER")}>Yönetici yetkisini kaldır</MenuItem>}
+            {scopes.filter(s=>u.role!=="ADMIN" || u.scope!==s).map(s=><MenuItem key={s} icon={ShieldCheck} onSelect={()=>void setRole("ADMIN",s)} disabled={Boolean(u.banned_at||u.deletion_requested_at)}>{scopeNames[s]} yap</MenuItem>)}
+          </>}
           <MenuItem icon={Coins} disabled={isSelf} onSelect={() => onModal("credits")}>
             Kredi tanımla{isSelf ? " (kendi hesabınız)" : ""}
           </MenuItem>

@@ -1,3 +1,5 @@
+import {canVisit} from "@/lib/admin-access";
+import {useWorkspace} from "./workspace";
 import * as DialogPrimitive from "@radix-ui/react-dialog";
 import { Command } from "cmdk";
 import { useEffect, useMemo, useState } from "react";
@@ -15,6 +17,7 @@ const GROUP =
 
 /** Ctrl/⌘+K: jump to any screen, listing (by number or title), member, category or store. */
 export function CommandPalette({ open, onOpenChange }: { open: boolean; onOpenChange: (v: boolean) => void }) {
+  const {scope}=useWorkspace();
   const [q, setQ] = useState("");
   const term = useDebounced(q.trim(), 250);
   const navigate = useNavigate();
@@ -27,14 +30,14 @@ export function CommandPalette({ open, onOpenChange }: { open: boolean; onOpenCh
   const search = useQuery({
     queryKey: ["admin", "palette", term],
     queryFn: () => adminGlobalSearch({ data: { q: term } }),
-    enabled: open && term.length >= 2,
+    enabled: scope==="owner" && open && term.length >= 2,
     staleTime: 30_000,
   });
 
   const needle = q.trim().toLocaleLowerCase("tr");
   const pages = useMemo(
-    () => ALL_NAV_ITEMS.filter((i) => !needle || `${i.label} ${i.keywords ?? ""}`.toLocaleLowerCase("tr").includes(needle)),
-    [needle],
+    () => ALL_NAV_ITEMS.filter(i=>canVisit(scope,i.to)).filter((i) => !needle || `${i.label} ${i.keywords ?? ""}`.toLocaleLowerCase("tr").includes(needle)),
+    [needle,scope],
   );
 
   function go(fn: () => void) {
@@ -42,7 +45,7 @@ export function CommandPalette({ open, onOpenChange }: { open: boolean; onOpenCh
     fn();
   }
 
-  const r = search.data;
+  const r = scope==="owner" ? search.data : undefined;
   const item = "flex cursor-pointer items-center gap-3 rounded-lg px-3 py-2 text-sm aria-selected:bg-primary/8 aria-selected:text-primary";
 
   return (

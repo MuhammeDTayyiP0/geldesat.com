@@ -1,3 +1,4 @@
+import {useWorkspace} from "./workspace";
 import { toast } from "sonner";
 import { useEffect, useState } from "react";
 import { Link } from "@tanstack/react-router";
@@ -49,6 +50,7 @@ function parsePrice(text: string): number | null {
 }
 
 export function ListingSheetBody({ id, canGoBack }: { id: string; canGoBack: boolean }) {
+  const {scope}=useWorkspace();
   const { back, close, openUser } = useSheets();
   const { run, busy } = useRunner();
   const { confirm } = useConfirm();
@@ -136,7 +138,7 @@ export function ListingSheetBody({ id, canGoBack }: { id: string; canGoBack: boo
         </div>
       </SheetHeader>
 
-      <ListingActionBar detail={d} onEdit={() => setEditing(true)} />
+      {scope!=="support"&&<ListingActionBar detail={d} onEdit={() => setEditing(true)} />}
 
       <TabBar
         value={tab}
@@ -218,7 +220,7 @@ export function ListingSheetBody({ id, canGoBack }: { id: string; canGoBack: boo
                         size="sm"
                         variant="ghost"
                         className="text-danger"
-                        disabled={busy}
+                        disabled={busy||scope==="support"}
                         onClick={() => {
                           void confirm({
                             title: "Doping iptal edilsin mi?",

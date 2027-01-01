@@ -1,5 +1,7 @@
+import {useWorkspace} from "@/components/admin/workspace";
+import { useLeaveGuard } from "@/components/admin/use-leave-guard";
 import { LegalBlocks } from "@/components/common/LegalBlocks";
-import { useEffect, useRef, useState } from "react";
+import { useRef, useState } from "react";
 import { createFileRoute } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
 import { Eye, FileText, History, Pencil, Plus, RotateCcw, Save, Trash2 } from "lucide-react";
@@ -105,6 +107,7 @@ function PagesPage() {
 }
 
 function Editor({ page, dirtyRef, onSaved, onDeleted }: { page: { slug: string; title: string; body: string } | null; dirtyRef: { current: boolean }; onSaved: (slug: string) => void; onDeleted?: () => void }) {
+  const {v2}=useWorkspace();
   const [title, setTitle] = useState(page?.title ?? "");
   const [slug, setSlug] = useState(page?.slug ?? "");
   const [slugTouched, setSlugTouched] = useState(Boolean(page));
@@ -139,15 +142,7 @@ function Editor({ page, dirtyRef, onSaved, onDeleted }: { page: { slug: string; 
     setBody(rev.body);
   }
 
-  useEffect(() => {
-    if (!dirty) return;
-    const warn = (e: BeforeUnloadEvent) => {
-      e.preventDefault();
-      e.returnValue = "";
-    };
-    window.addEventListener("beforeunload", warn);
-    return () => window.removeEventListener("beforeunload", warn);
-  }, [dirty]);
+  useLeaveGuard(dirty);
 
   return (
     <div className="min-w-0 space-y-4">
@@ -185,15 +180,17 @@ function Editor({ page, dirtyRef, onSaved, onDeleted }: { page: { slug: string; 
           {linked ? <Pill tone="primary">Altbilgide bağlı</Pill> : null}
           <span className="ml-auto text-xs text-muted">{n(body.length)} karakter</span>
         </div>
-        <div className="min-h-[420px] flex-1 p-4">
+        <div className={v2?"grid min-h-[420px] flex-1 gap-5 p-4 2xl:grid-cols-2":"min-h-[420px] flex-1 p-4"}>
+          {v2&&preview&&<textarea aria-label="Sayfayı düzenle" value={body} onChange={e=>setBody(e.target.value)} className={cn(textareaClass,"hidden h-[60vh] font-mono text-sm 2xl:block")}/>}
           {preview ? (
-            <article className="prose-sm max-w-none text-sm leading-relaxed">
+            <article className={v2?"max-h-[60vh] overflow-y-auto rounded-xl bg-bg p-6 text-sm leading-relaxed":"prose-sm max-w-none text-sm leading-relaxed"}>
               <h1 className="mb-4 text-2xl font-bold">{title}</h1>
               <LegalPreview body={body} />
             </article>
           ) : (
             <textarea value={body} onChange={(e) => setBody(e.target.value)} className={cn(textareaClass, "h-[60vh] min-h-[400px] font-mono text-[13px] leading-relaxed")} spellCheck />
           )}
+          {v2&&!preview&&<article className="hidden max-h-[60vh] overflow-y-auto rounded-xl bg-bg p-6 text-sm leading-relaxed 2xl:block"><h2 className="mb-4 font-bold">{title}</h2><LegalPreview body={body}/></article>}
         </div>
         <div className="flex flex-wrap items-center gap-2 border-t border-border bg-elevated/30 px-4 py-3">
           {page && !linked ? (

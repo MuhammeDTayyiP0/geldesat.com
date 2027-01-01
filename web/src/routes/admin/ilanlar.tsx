@@ -1,6 +1,9 @@
-import { useEffect, useMemo, useState } from "react";
+import {useWorkspace} from "@/components/admin/workspace";
+import {Gallery} from "@/components/admin/v2/Views";
+import {ExportAll} from "@/components/admin/ExportAll";
+import { useEffect, useState } from "react";
 import { createFileRoute, Link } from "@tanstack/react-router";
-import { keepPreviousData, useQuery } from "@tanstack/react-query";
+import { useQuery } from "@tanstack/react-query";
 import {
   Ban,
   CalendarPlus,
@@ -82,6 +85,8 @@ export const Route = createFileRoute("/admin/ilanlar")({
 });
 
 function ListingsPage() {
+  const {v2}=useWorkspace();
+  const [visual,setVisual]=useState(true);
   const search = Route.useSearch();
   const navigate = Route.useNavigate();
   const set = (patch: Partial<Search>, resetPage = true) =>
@@ -102,14 +107,13 @@ function ListingsPage() {
   const query = useQuery({
     queryKey: ["admin", "listings", filter],
     queryFn: () => adminListListings({ data: filter }),
-    placeholderData: keepPreviousData,
   });
   const cities = useQuery({ queryKey: ["admin", "listing-cities"], queryFn: () => adminListingCities(), staleTime: 300_000 });
   const { index } = useCategoryTree();
   const pick = usePickCategory();
   const { openListing } = useSheets();
   const { act, busy } = useListingActions();
-  const [selected, setSelected] = useState<Set<string>>(new Set());
+  const [selection, setSelected] = useState<Set<string>>(new Set());
   // Listings out of sight must not stay selected for a bulk action.
   const filterKey = JSON.stringify(filter);
   useEffect(() => setSelected(new Set()), [filterKey]);
@@ -122,21 +126,22 @@ function ListingsPage() {
   }, [lastPage, filter.page, navigate]);
 
   const rows = query.data?.rows ?? [];
+  const selected = new Set(rows.filter(r => selection.has(r.id)).map(r => r.id));
   const counts = query.data?.statusCounts;
   const allSelected = rows.length > 0 && rows.every((r) => selected.has(r.id));
   const someSelected = rows.some((r) => selected.has(r.id));
-  const selectedIds = useMemo(() => [...selected], [selected]);
+  const selectedIds = [...selected];
 
   async function bulk(action: Parameters<typeof act>[1]) {
     const ok = await act(selectedIds, action);
     if (ok) setSelected(new Set());
   }
 
-  function exportCsv() {
+  function exportCsv(records:typeof rows = rows) {
     downloadCsv(
       `ilanlar-${new Date().toISOString().slice(0, 10)}.csv`,
       ["İlan No", "Başlık", "Durum", "Fiyat", "Para Birimi", "Kategori", "İl", "İlçe", "Satıcı", "Görüntülenme", "Favori", "Oluşturulma", "Bitiş"],
-      rows.map((r) => [
+      records.map((r) => [
         r.listing_no,
         r.title,
         listingStatus(r.status, r.expires_at).label,
@@ -164,9 +169,11 @@ function ListingsPage() {
         description="Tüm ilanları arayın, filtreleyin ve toplu işlem yapın."
         actions={
           <>
-            <Button size="sm" variant="outline" onClick={exportCsv} disabled={!rows.length}>
+            <Button size="sm" variant="outline" onClick={()=>exportCsv()} disabled={!rows.length}>
               <Download className="size-4" /> CSV (bu sayfa)
             </Button>
+          {v2&&<div className="ws-segments"><button aria-pressed={visual} onClick={()=>setVisual(true)}>Galeri</button><button aria-pressed={!visual} onClick={()=>setVisual(false)}>Liste</button></div>}
+          <ExportAll disabled={!rows.length} load={page=>adminListListings({data:{...filter,page,pageSize:200}})} id={r=>r.id} save={exportCsv}/>
             <Link to="/admin/moderasyon" className="inline-flex h-9 items-center gap-2 rounded-md bg-primary-solid px-3 text-sm font-medium text-primary-fg hover:bg-primary-solid/90">
               <ListChecks className="size-4" /> Onay kuyruğu {counts?.PENDING ? `(${n(counts.PENDING)})` : ""}
             </Link>
@@ -263,6 +270,8 @@ function ListingsPage() {
           <SkeletonRows rows={8} />
         ) : !rows.length ? (
           <EmptyState title="İlan bulunamadı" description="Filtreleri değiştirerek tekrar deneyin." />
+        ) : v2&&visual ? (
+           <Gallery rows={rows} selected={selected} select={setSelected} seller={userId=>set({userId})}/>
         ) : (
           <Table className={query.isFetching ? "opacity-70 transition-opacity" : undefined}>
             <thead>
@@ -328,25 +337,25 @@ function ListingsPage() {
       </Card>
 
       <BulkBar count={selected.size} onClear={() => setSelected(new Set())}>
-        <BulkButton onClick={() => void bulk("approve")}>
+        <BulkButton disabled={busy} onClick={() => void bulk("approve")}>
           <Check className="size-3.5" /> Onayla
         </BulkButton>
-        <BulkButton onClick={() => void bulk("reject")}>
+        <BulkButton disabled={busy} onClick={() => void bulk("reject")}>
           <X className="size-3.5" /> Reddet
         </BulkButton>
-        <BulkButton onClick={() => void bulk("deactivate")}>
+        <BulkButton disabled={busy} onClick={() => void bulk("deactivate")}>
           <Ban className="size-3.5" /> Yayından kaldır
         </BulkButton>
-        <BulkButton onClick={() => void bulk("extend")}>
+        <BulkButton disabled={busy} onClick={() => void bulk("extend")}>
           <CalendarPlus className="size-3.5" /> Süre uzat
         </BulkButton>
-        <BulkButton onClick={() => void bulk("feature")}>
+        <BulkButton disabled={busy} onClick={() => void bulk("feature")}>
           <Sparkles className="size-3.5" /> Vitrin
         </BulkButton>
-        <BulkButton onClick={() => void bulk("move")}>
+        <BulkButton disabled={busy} onClick={() => void bulk("move")}>
           <FolderInput className="size-3.5" /> Taşı
         </BulkButton>
-        <BulkButton danger onClick={() => void bulk("delete")}>
+        <BulkButton danger disabled={busy} onClick={() => void bulk("delete")}>
           <Trash2 className="size-3.5" /> Sil
         </BulkButton>
         {busy ? <span className="px-2 text-xs text-white/60">İşleniyor…</span> : null}

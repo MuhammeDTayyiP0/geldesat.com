@@ -1,6 +1,9 @@
+import {useWorkspace} from "@/components/admin/workspace";
+import {Receipts} from "@/components/admin/v2/Receipts";
+import {ExportAll} from "@/components/admin/ExportAll";
 import { useEffect, useState } from "react";
 import { createFileRoute } from "@tanstack/react-router";
-import { keepPreviousData, useQuery, type UseQueryResult } from "@tanstack/react-query";
+import { useQuery, type UseQueryResult } from "@tanstack/react-query";
 import { Check, Coins, CreditCard, Download, Plus, TrendingUp, Wallet, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { useCurrentUserState } from "@/lib/auth/use-current-user";
@@ -48,6 +51,7 @@ export const Route = createFileRoute("/admin/finans")({
 });
 
 function FinancePage() {
+  const {v2}=useWorkspace();
   const search = Route.useSearch();
   const navigate = Route.useNavigate();
   const set = (patch: Partial<Search>, resetPage = true) =>
@@ -63,7 +67,6 @@ function FinancePage() {
   const orders = useQuery({
     queryKey: ["admin", "orders", ordersQueryParams],
     queryFn: () => adminListCreditOrders({ data: ordersQueryParams }),
-    placeholderData: keepPreviousData,
   });
   const t = orders.data?.totals;
 
@@ -79,13 +82,14 @@ function FinancePage() {
           </Button>
         }
       />
-      <div className="mb-4 grid grid-cols-2 gap-3 md:grid-cols-4">
+      <div className="mb-4 grid grid-cols-2 gap-3 md:grid-cols-4" data-summary="">
         <StatCard label="Onay bekleyen talep" value={t ? n(t.pending) : "—"} icon={Wallet} tone="warn" onClick={() => set({ tab: undefined, status: "PENDING" })} />
         <StatCard label="Toplam tahsilat" value={t ? money(t.revenue) : "—"} icon={TrendingUp} tone="ok" />
         <StatCard label="Son 30 gün" value={t ? money(t.revenue_30d) : "—"} icon={TrendingUp} tone="primary" />
         <StatCard label="Satılan kredi" value={t ? n(t.credits_sold) : "—"} icon={Coins} tone="violet" />
       </div>
 
+      {v2&&<Receipts/>}
       <Card>
         <TabBar
           value={tab}
@@ -122,11 +126,11 @@ function Orders({
     if (lastPage && currentPage > lastPage) set({ page: lastPage > 1 ? lastPage : undefined }, false);
   }, [lastPage, currentPage, set]);
 
-  function exportCsv() {
+  function exportCsv(records:typeof rows = rows) {
     downloadCsv(
       `havale-talepleri-${new Date().toISOString().slice(0, 10)}.csv`,
       ["Talep ID", "Üye", "E-posta", "Paket", "Kredi", "Tutar", "Durum", "Oluşturulma", "Sonuçlanma"],
-      rows.map((o) => [o.id, o.buyer_name, o.buyer_email, o.sku, o.credits, o.price, ORDER_STATUS[o.status]?.label ?? o.status, o.created_at, o.resolved_at]),
+      records.map((o) => [o.id, o.buyer_name, o.buyer_email, o.sku, o.credits, o.price, ORDER_STATUS[o.status]?.label ?? o.status, o.created_at, o.resolved_at]),
     );
   }
 
@@ -161,9 +165,10 @@ function Orders({
           items={STATUSES.map((s) => ({ value: s, label: s === "ALL" ? "Tümü" : ORDER_STATUS[s].label }))}
         />
         <SearchInput value={search.q ?? ""} onChange={(q) => set({ q: q || undefined })} placeholder="Üye, e-posta, paket veya talep no" className="ml-auto w-full sm:w-72" />
-        <Button size="sm" variant="outline" onClick={exportCsv} disabled={!rows.length}>
+        <Button size="sm" variant="outline" onClick={()=>exportCsv()} disabled={!rows.length}>
           <Download className="size-4" /> CSV (bu sayfa)
         </Button>
+          <ExportAll disabled={!rows.length} load={page=>adminListCreditOrders({data:{q:search.q,status:search.status??"ALL",page,pageSize:200}})} id={r=>r.id} save={exportCsv}/>
       </div>
       {query.isError && query.data ? <InlineQueryError error={query.error} onRetry={() => void query.refetch()} /> : null}
       {query.error && !query.data ? (
@@ -258,7 +263,6 @@ function Ledger({ search, set }: { search: Search; set: (patch: Partial<Search>,
   const q = useQuery({
     queryKey: ["admin", "ledger", filter],
     queryFn: () => adminCreditLedger({ data: filter }),
-    placeholderData: keepPreviousData,
   });
   const { openUser } = useSheets();
   const rows = q.data?.rows ?? [];
@@ -268,11 +272,11 @@ function Ledger({ search, set }: { search: Search; set: (patch: Partial<Search>,
     if (lastPage && currentPage > lastPage) set({ page: lastPage > 1 ? lastPage : undefined }, false);
   }, [lastPage, currentPage, set]);
 
-  function exportCsv() {
+  function exportCsv(records:typeof rows = rows) {
     downloadCsv(
       `kredi-hareketleri-${new Date().toISOString().slice(0, 10)}.csv`,
       ["Üye", "Üye Kimliği", "Miktar", "Açıklama", "Kayıt", "Tarih"],
-      rows.map((r) => [r.user_name, r.user_id, r.amount, describeLedger(r.reason), r.reason, r.created_at.slice(0, 19).replace("T", " ")]),
+      records.map((r) => [r.user_name, r.user_id, r.amount, describeLedger(r.reason), r.reason, r.created_at.slice(0, 19).replace("T", " ")]),
     );
   }
 
@@ -289,9 +293,10 @@ function Ledger({ search, set }: { search: Search; set: (patch: Partial<Search>,
           ]}
         />
         <SearchInput value={search.q ?? ""} onChange={(v) => set({ q: v || undefined })} placeholder="Üye, e-posta veya açıklama" className="ml-auto w-full sm:w-72" />
-        <Button size="sm" variant="outline" onClick={exportCsv} disabled={!rows.length}>
+        <Button size="sm" variant="outline" onClick={()=>exportCsv()} disabled={!rows.length}>
           <Download className="size-4" /> CSV (bu sayfa)
         </Button>
+          <ExportAll disabled={!rows.length} load={page=>adminCreditLedger({data:{...filter,page,pageSize:200}})} id={r=>r.id} save={exportCsv}/>
       </div>
       {q.isError && q.data ? <InlineQueryError error={q.error} onRetry={() => void q.refetch()} /> : null}
       {q.error && !q.data ? (
@@ -379,7 +384,7 @@ function GrantModal({ onClose }: { onClose: () => void }) {
           </Button>
           <Button
             size="sm"
-            disabled={busy || !user || !validAmount || reason.trim().length < 3}
+            disabled={busy || !user || !detail.data || detail.isFetching || detail.isError || !validAmount || detail.data.credits + value < 0 || reason.trim().length < 3}
             onClick={() =>
               user &&
               void confirm({
@@ -417,7 +422,7 @@ function GrantModal({ onClose }: { onClose: () => void }) {
         ) : (
           <Field label="Üye">
             <SearchInput value={q} onChange={setQ} placeholder="Ad veya e-posta ile arayın" autoFocus />
-            {users.isFetching ? (
+            {users.error ? <ErrorState error={users.error} onRetry={() => void users.refetch()} /> : users.isFetching ? (
               <p className="mt-1.5 text-xs text-muted">Üyeler aranıyor…</p>
             ) : q.trim().length >= 2 && users.data && !users.data.rows.length ? (
               <p className="mt-1.5 text-xs text-muted">Eşleşen üye bulunamadı.</p>
@@ -447,8 +452,11 @@ function GrantModal({ onClose }: { onClose: () => void }) {
             ) : null}
           </Field>
         )}
+        {user && detail.error ? <ErrorState error={detail.error} onRetry={() => void detail.refetch()} /> : null}
+        {user && detail.data && validAmount && <p className={detail.data.credits + value < 0 ? "text-danger" : "text-muted"}>İşlem sonrası bakiye <strong>{n(detail.data.credits + value)} kredi</strong>{detail.data.credits + value < 0 && " · Yetersiz bakiye"}</p>}
         <Field label="Miktar" hint="Eksi değer bakiyeden düşer." error={trimmedAmount && trimmedAmount !== "-" && !validAmount ? "±100.000 arasında sıfır dışı tam sayı girin." : null}>
           <input value={amount} onChange={(e) => setAmount(e.target.value.replace(/[^0-9-]/g, ""))} inputMode="numeric" className={inputClass} />
+          <button type="button" className="mt-1 text-sm text-primary" onClick={()=>setAmount(amount.startsWith("-") ? amount.slice(1) : "-"+amount)}>{amount.startsWith("-")?"Yüklemeye geç":"Bakiyeden düş"}</button>
         </Field>
         <Field label="Gerekçe">
           <input value={reason} onChange={(e) => setReason(e.target.value)} maxLength={200} className={inputClass} placeholder="Ör. açılış kampanyası" />

@@ -1,3 +1,5 @@
+import {Overview} from "@/components/admin/v2/Overview";
+import {useWorkspace} from "@/components/admin/workspace";
 import { useMemo, useState } from "react";
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
@@ -47,6 +49,18 @@ const STATUS_BAR: Record<string, string> = {
 };
 
 function Dashboard() {
+  const {v2,scope}=useWorkspace();
+  if(v2)return <Overview/>;
+  if(scope==="analyst")return <AnalyticsSummary/>;
+  return <ClassicHome/>;
+}
+function AnalyticsSummary(){
+ const q=useQuery({queryKey:["admin","dashboard",7,"analyst"],queryFn:()=>adminDashboard({data:{days:7}})})
+ if(q.error)return <ErrorState error={q.error} onRetry={()=>void q.refetch()}/>
+ const k=q.data?.kpi
+ return <div><PageHeader title="Haftalık özet" description="Son 7 gündeki platform hareketi"/><div className="grid gap-4 md:grid-cols-3">{[["Yeni ilan","listings_7d"],["Yeni üye","users_7d"],["Mesaj","messages_7d"]].map(([label,key])=><StatCard key={key} label={label} value={k?n(k[key]):"—"}/>)}</div></div>
+}
+function ClassicHome() {
   const navigate = useNavigate();
   const [days, setDays] = useState<7 | 30 | 90>(30);
   const q = useQuery({ queryKey: ["admin", "dashboard", days], queryFn: () => adminDashboard({ data: { days } }), refetchInterval: 120_000 });

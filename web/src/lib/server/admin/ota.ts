@@ -3,7 +3,7 @@ import { z } from "zod";
 import { getSql, type Sql } from "@/lib/db";
 import { newId } from "@/lib/utils";
 import { CHANNEL_PATTERN, RUNTIME_PATTERN } from "../ota";
-import { adminMiddleware, audit } from "./common";
+import { technicalMiddleware, audit } from "./common";
 
 /** One published update as the admin panel shows it (its iOS and Android rows together). */
 export type AdminOtaUpdate = {
@@ -148,11 +148,11 @@ export async function listAdminOtaUpdates(sql: Sql, opts?: { updateId?: string }
 }
 
 export const adminListOtaUpdates = createServerFn({ method: "GET" })
-  .middleware([adminMiddleware])
+  .middleware([technicalMiddleware])
   .handler(async () => listAdminOtaUpdates(await getSql()));
 
 export const adminOtaUpdateErrors = createServerFn({ method: "POST" })
-  .middleware([adminMiddleware])
+  .middleware([technicalMiddleware])
   .validator(z.object({ updateIds: z.array(z.string().trim().min(1).max(64)).min(1).max(10) }))
   .handler(async ({ data }): Promise<AdminClientError[]> => {
     const sql = await getSql();
@@ -191,7 +191,7 @@ export const adminOtaUpdateErrors = createServerFn({ method: "POST" })
   });
 
 export const adminSetOtaRollout = createServerFn({ method: "POST" })
-  .middleware([adminMiddleware])
+  .middleware([technicalMiddleware])
   .validator(z.object({ groupId: z.string().min(1).max(60), rollout: z.number().int().min(0).max(100) }))
   .handler(async ({ context, data }) => {
     const sql = await getSql();
@@ -206,7 +206,7 @@ export const adminSetOtaRollout = createServerFn({ method: "POST" })
  * so "go back" means publishing a fresh copy of the old one (same files, new id).
  */
 export const adminRepublishOta = createServerFn({ method: "POST" })
-  .middleware([adminMiddleware])
+  .middleware([technicalMiddleware])
   .validator(z.object({ groupId: z.string().min(1).max(60) }))
   .handler(async ({ context, data }) => {
     const sql = await getSql();
@@ -226,7 +226,7 @@ export const adminRepublishOta = createServerFn({ method: "POST" })
 
 /** Send every phone on this runtime and channel back to the code built into the store app. */
 export const adminRollbackOtaToEmbedded = createServerFn({ method: "POST" })
-  .middleware([adminMiddleware])
+  .middleware([technicalMiddleware])
   .validator(
     z.object({
       runtimeVersion: z.string().regex(RUNTIME_PATTERN),

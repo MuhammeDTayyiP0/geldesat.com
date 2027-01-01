@@ -11,7 +11,7 @@ import { notifySellerFollowers } from "../follows";
 import { inheritedAttributes, notifyMany, type NotifyItem } from "../helpers";
 import { notifyMatchingSavedSearches } from "../saved-searches";
 import { deleteUnusedListingImages } from "../upload.server";
-import { adminMiddleware, audit, auditMany, likeTerm, paged, paging, PageInput, strOrNull, ts, tsOrNull, Where } from "./common";
+import { listingReadMiddleware, moderationMiddleware, audit, auditMany, likeTerm, paged, paging, PageInput, strOrNull, ts, tsOrNull, Where } from "./common";
 import { mapAudit } from "./dashboard";
 
 export const LISTING_STATUSES = ["PENDING", "ACTIVE", "INACTIVE", "SOLD", "REJECTED"] as const;
@@ -88,7 +88,7 @@ const ROW_FROM = `
   left join stores s on s.id = l.store_id`;
 
 export const adminListListings = createServerFn({ method: "POST" })
-  .middleware([adminMiddleware])
+  .middleware([moderationMiddleware])
   .validator(ListFilter)
   .handler(async ({ data }) => {
     const sql = await getSql();
@@ -119,7 +119,7 @@ export const adminListListings = createServerFn({ method: "POST" })
     const { limit, offset } = paging(data.page, data.pageSize);
     const [rows, count, statusCounts] = await Promise.all([
       sql.query<Record<string, unknown>>(
-        `select ${ROW_SELECT} ${ROW_FROM} ${w.sql} order by ${ORDER[data.sort]} limit ${limit} offset ${offset}`,
+        `select ${ROW_SELECT} ${ROW_FROM} ${w.sql} order by ${ORDER[data.sort]}, l.id limit ${limit} offset ${offset}`,
         w.params,
       ),
       sql.query<{ n: number }>(`select count(*) as n ${ROW_FROM} ${w.sql}`, w.params),
@@ -152,7 +152,7 @@ export const adminListListings = createServerFn({ method: "POST" })
 
 /** Everything a moderator needs to judge one listing. */
 export const adminListingDetail = createServerFn({ method: "POST" })
-  .middleware([adminMiddleware])
+  .middleware([listingReadMiddleware])
   .validator(z.object({ id: z.string().max(200) }))
   .handler(async ({ data }) => {
     const sql = await getSql();
@@ -273,6 +273,9 @@ const BulkInput = z.object({
   reason: z.string().trim().max(500).optional(),
   days: z.number().int().min(1).max(365).optional(),
   categoryId: z.string().max(200).optional(),
+  pendingOnly: z.boolean().optional(),
+  reviewedAt:z.string().max(64).optional(),
+  requestId: z.string().uuid().optional(),
   notify: z.boolean().default(true),
 });
 
@@ -304,12 +307,16 @@ const GOES_LIVE = new Set(["approve", "activate"]);
 
 /** One action on up to 200 listings: moderation, visibility, duration, vitrin, category, delete. */
 export const adminListingsAction = createServerFn({ method: "POST" })
-  .middleware([adminMiddleware])
+  .middleware([moderationMiddleware])
   .validator(BulkInput)
   .handler(async ({ context, data }) => {
     const sql = await getSql();
     const reason = data.reason?.trim() || "";
-    const { found, actedRows } = await sql.transaction(async (tx) => {
+    const { actedRows } = await sql.transaction(async (tx) => {
+      if (data.requestId) {
+        const inserted = await tx.query("insert into admin_action_requests (admin_id, request_id) values ($1,$2) on conflict do nothing returning request_id", [context.adminId, data.requestId]);
+        if (!inserted.length) throw new Error("Bu işlem daha önce tamamlandı. Listeyi yenileyin.");
+      }
       const checkCapacity = GOES_LIVE.has(data.action) || data.action === "extend";
       if (checkCapacity) {
         // Same profile-before-listing lock order as the owner write path.
@@ -327,6 +334,7 @@ export const adminListingsAction = createServerFn({ method: "POST" })
         images: unknown;
         status: string;
         approved_at: unknown;
+        updated_at: unknown;
         previously_live: boolean;
         expired: boolean;
         category_id: string;
@@ -340,7 +348,7 @@ export const adminListingsAction = createServerFn({ method: "POST" })
         owner_banned: boolean;
         owner_closing: boolean;
       }>(
-        `select l.id, l.user_id, l.slug, l.title, l.listing_no, l.images, l.status, l.approved_at, l.previously_live, (l.expires_at <= now()) as expired,
+        `select l.id, l.user_id, l.slug, l.title, l.listing_no, l.images, l.status, l.approved_at, l.updated_at, l.previously_live, (l.expires_at <= now()) as expired,
                 l.category_id, l.city, l.district, l.neighborhood, l.price, l.attrs, l.store_id,
                 p.display_name as seller_name,
                 (p.banned_at is not null) as owner_banned,
@@ -352,6 +360,8 @@ export const adminListingsAction = createServerFn({ method: "POST" })
       );
       if (!found.length) throw new Error("İlan bulunamadı.");
 
+      if(data.reviewedAt && found.some(row=>ts(row.updated_at)!==data.reviewedAt)) throw new Error("İlan inceleme sırasında değişti. Güncel içeriği tekrar kontrol edin.");
+      if (data.pendingOnly && found.some(row => row.status !== "PENDING")) throw new Error("İlan artık onay beklemiyor. Kuyruğu yenileyin.");
       const allowed = ACTION_FROM[data.action];
       const rows = found.filter(
         (r) => (!allowed || allowed.includes(r.status)) && !(GOES_LIVE.has(data.action) && (r.owner_banned || r.owner_closing)),
@@ -471,7 +481,7 @@ export const adminListingsAction = createServerFn({ method: "POST" })
       const updatedSet = new Set(updatedIds);
       const actedRows = rows.filter((r) => updatedSet.has(r.id));
       if (!actedRows.length) throw new Error("Seçili ilanlar bu işleme uygun değil. Başka bir yönetici işlemiş olabilir.");
-      return { found, actedRows };
+      return { actedRows };
     });
 
     if (data.action === "delete") {
@@ -484,7 +494,7 @@ export const adminListingsAction = createServerFn({ method: "POST" })
       await Promise.all([...imagesByUser.entries()].map(([uid, urls]) => deleteUnusedListingImages(sql, uid, urls)));
     }
 
-    const totalSkipped = found.length - actedRows.length;
+    const totalSkipped = new Set(data.ids).size - actedRows.length;
     const summary =
       (actedRows.length === 1
         ? `#${actedRows[0].listing_no} "${actedRows[0].title}" ${ACTION_LABEL[data.action]}${reason ? ` — ${reason}` : ""}`
@@ -610,7 +620,7 @@ function normalizeAdminAttrs(raw: Record<string, unknown>): AttrValues {
 
 /** Admin correction of the listing text, price, currency, images and attributes. */
 export const adminUpdateListing = createServerFn({ method: "POST" })
-  .middleware([adminMiddleware])
+  .middleware([moderationMiddleware])
   .validator(
     z.object({
       id: z.string().max(200),
@@ -705,7 +715,7 @@ export const adminUpdateListing = createServerFn({ method: "POST" })
 
 /** Cities that have listings, for the filter dropdown. */
 export const adminListingCities = createServerFn({ method: "GET" })
-  .middleware([adminMiddleware])
+  .middleware([moderationMiddleware])
   .handler(async () => {
     const sql = await getSql();
     const rows = await sql.query<{ city: string; n: number }>(
@@ -715,7 +725,7 @@ export const adminListingCities = createServerFn({ method: "GET" })
   });
 
 export const adminCancelBoost = createServerFn({ method: "POST" })
-  .middleware([adminMiddleware])
+  .middleware([moderationMiddleware])
   .validator(z.object({ boostId: z.string().max(200), listingId: z.string().max(200) }))
   .handler(async ({ context, data }) => {
     const sql = await getSql();

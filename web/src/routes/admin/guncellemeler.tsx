@@ -1,3 +1,4 @@
+import {useWorkspace} from "@/components/admin/workspace";
 import { useMemo, useState } from "react";
 import { createFileRoute } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
@@ -17,6 +18,8 @@ export const Route = createFileRoute("/admin/guncellemeler")({
 const PLATFORM_LABEL = { ios: "iOS", android: "Android" } as const;
 
 function OtaPage() {
+  const {v2}=useWorkspace();
+  const [release,setRelease]=useState("all");
   const q = useQuery({ queryKey: ["admin", "ota"], queryFn: () => adminListOtaUpdates() });
   const { run, busy } = useRunner();
   const { confirm, prompt } = useConfirm();
@@ -33,7 +36,7 @@ function OtaPage() {
   });
 
   const filteredErrors = useMemo(() => {
-    const errors = selectedUpdateFilter ? (filteredUpdateErrorsQuery.data ?? q.data?.recentErrors ?? []) : (q.data?.recentErrors ?? []);
+    const errors = selectedUpdateFilter ? (filteredUpdateErrorsQuery.data ?? []) : (q.data?.recentErrors ?? []);
     const needle = errorQuery.trim().toLocaleLowerCase("tr");
     const allowedIds = selectedUpdateFilter ? new Set(selectedUpdateFilter.ids.map((id) => id.toLowerCase())) : null;
     return errors.filter((e) => {
@@ -73,6 +76,7 @@ function OtaPage() {
     }
   }
 
+  const releases=q.data?.updates.filter(u=>!v2||release==="all"||(release==="live"?live.has(u.groupId):release==="errors"?u.errors>0:u.rollout>0&&u.rollout<100))??[];
   /** Phones keep what they download, so widening is the step that cannot be taken back. */
   async function openToAll(u: AdminOtaUpdate) {
     const ok = await confirm({
@@ -161,6 +165,13 @@ function OtaPage() {
         </Card>
       ) : null}
 
+      {v2&&q.data&&<div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+      {[
+       ["all","Tüm yayınlar",q.data.updates.length],
+       ["live","Tam dağıtımda",live.size],
+       ["staged","Kademeli dağıtım",q.data.updates.filter(u=>u.rollout>0&&u.rollout<100).length],
+       ["errors","Hata bildirilen",q.data.updates.filter(u=>u.errors).length]
+      ].map(([key,label,count])=><button key={key} className="rounded-xl border border-border bg-surface p-4 text-left aria-pressed:border-primary aria-pressed:bg-primary/5" onClick={()=>setRelease(String(key))} aria-pressed={release===key}><span className="text-sm text-muted">{label}</span><strong className="mt-1 block text-2xl">{count}</strong></button>)}</div>}
       <Card>
         <CardHead title="Yayınlanan güncellemeler" description="En yenisi üstte. Her telefon, kendi sürümü ve kanalı için alabileceği en yeni güncellemeyi kullanır." />
         {q.error && !q.data ? (
@@ -178,7 +189,7 @@ function OtaPage() {
             }
           />
         ) : (
-          <Table>
+          !releases.length?<EmptyState title="Bu grupta güncelleme yok"/>:<Table>
             <thead>
               <tr>
                 <Th>Güncelleme</Th>
@@ -191,7 +202,7 @@ function OtaPage() {
               </tr>
             </thead>
             <tbody>
-              {q.data.updates.map((u) => (
+              {releases.map((u) => (
                 <tr key={u.groupId} className="hover:bg-elevated/40">
                   <Td label="Güncelleme">
                     <div className="flex flex-wrap items-center gap-1.5">
@@ -320,7 +331,11 @@ function OtaPage() {
               </button>
             </div>
           ) : null}
-          {!q.data.recentErrors.length ? (
+          {selectedUpdateFilter && filteredUpdateErrorsQuery.isLoading ? (
+            <p className="p-5 text-sm" role="status">Sürüm raporları yükleniyor…</p>
+          ) : selectedUpdateFilter && filteredUpdateErrorsQuery.error ? (
+            <ErrorState error={filteredUpdateErrorsQuery.error} onRetry={() => void filteredUpdateErrorsQuery.refetch()} />
+          ) : !selectedUpdateFilter && !q.data.recentErrors.length ? (
             <EmptyState icon={Smartphone} title="Hata raporu yok" />
           ) : !filteredErrors.length ? (
             <EmptyState icon={Smartphone} title="Filtreyle eşleşen hata yok" />

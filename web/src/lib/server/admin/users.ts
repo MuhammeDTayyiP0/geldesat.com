@@ -1,3 +1,4 @@
+import { scopes, type Scope } from "@/lib/admin-access";
 import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
 import { safeRedirect } from "@/lib/auth/sign-in-gate";
@@ -8,7 +9,7 @@ import { bootstrapAdminEmails, creditBalance, isBootstrapAdmin, normalizeTrPhone
 import { purgeUserData } from "../account-purge";
 import { clearCatalogCache } from "../catalog";
 import { disconnectUserStreams } from "../chat-bus";
-import { adminMiddleware, audit, likeTerm, paged, paging, PageInput, strOrNull, ts, tsOrNull, Where } from "./common";
+import { moderationMiddleware, adminMiddleware, financeMiddleware, supportMiddleware, userReadMiddleware, audit, likeTerm, paged, paging, PageInput, strOrNull, ts, tsOrNull, Where } from "./common";
 import { mapAudit } from "./dashboard";
 
 const ListFilter = z.object({
@@ -36,6 +37,7 @@ function mapUser(x: Record<string, unknown>) {
     phone: strOrNull(x.phone),
     city: strOrNull(x.city),
     role: String(x.role),
+    scope: x.admin_scope as Scope,
     avatar_url: strOrNull(x.avatar_url),
     created_at: ts(x.created_at),
     last_seen_at: tsOrNull(x.last_seen_at),
@@ -52,7 +54,7 @@ function mapUser(x: Record<string, unknown>) {
 export type AdminUserRow = ReturnType<typeof mapUser>;
 
 const USER_SELECT = `
-  p.user_id, p.display_name, p.phone, p.city, p.role, p.avatar_url, p.created_at, p.last_seen_at,
+  p.user_id, p.display_name, p.phone, p.city, p.role, p.admin_scope, p.avatar_url, p.created_at, p.last_seen_at,
   p.banned_at, p.ban_reason, p.deletion_requested_at,
   u.email, u."emailVerified" as email_verified,
   (select count(*) from listings l where l.user_id = p.user_id) as listing_count,
@@ -61,7 +63,7 @@ const USER_SELECT = `
   coalesce((select json_agg(distinct a."providerId") from "account" a where a."userId" = p.user_id), '[]'::json) as providers`;
 
 export const adminListUsers = createServerFn({ method: "POST" })
-  .middleware([adminMiddleware])
+  .middleware([userReadMiddleware])
   .validator(ListFilter)
   .handler(async ({ data }) => {
     const sql = await getSql();
@@ -86,7 +88,7 @@ export const adminListUsers = createServerFn({ method: "POST" })
     const from = `from profiles p left join "user" u on u.id = p.user_id`;
     const [rows, count, totals] = await Promise.all([
       sql.query<Record<string, unknown>>(
-        `select ${USER_SELECT} ${from} ${w.sql} order by ${ORDER[data.sort]} limit ${limit} offset ${offset}`,
+        `select ${USER_SELECT} ${from} ${w.sql} order by ${ORDER[data.sort]}, p.user_id limit ${limit} offset ${offset}`,
         w.params,
       ),
       sql.query<{ n: number }>(`select count(*) as n ${from} ${w.sql}`, w.params),
@@ -115,9 +117,9 @@ export const adminListUsers = createServerFn({ method: "POST" })
   });
 
 export const adminUserDetail = createServerFn({ method: "POST" })
-  .middleware([adminMiddleware])
+  .middleware([userReadMiddleware])
   .validator(z.object({ userId: z.string().max(200) }))
-  .handler(async ({ data }) => {
+  .handler(async ({ data, context }) => {
     const sql = await getSql();
     const rows = await sql.query<Record<string, unknown>>(
       `select ${USER_SELECT}, p.bio, p.district, p.admin_note, p.phone_visibility, p.message_email,
@@ -198,26 +200,26 @@ export const adminUserDetail = createServerFn({ method: "POST" })
         ...mapUser(x),
         bio: strOrNull(x.bio),
         district: strOrNull(x.district),
-        admin_note: strOrNull(x.admin_note),
+        admin_note: context.scope==="finance"?null:strOrNull(x.admin_note),
         phone_visibility: String(x.phone_visibility ?? "members"),
         message_email: Boolean(x.message_email),
       },
       stats: Object.fromEntries(Object.entries(s).map(([k, v]) => [k, num(v)])) as Record<string, number>,
       credits,
-      creditLedger: creditLedger.map((r) => ({
+      creditLedger: context.scope==="support"?[]:creditLedger.map((r) => ({
         id: String(r.id),
         amount: num(r.amount),
         reason: String(r.reason),
         created_at: ts(r.created_at),
       })),
-      sessions: sessions.map((r) => ({
+      sessions: context.scope!=="owner"?[]:sessions.map((r) => ({
         id: String(r.id),
         created_at: ts(r.created_at),
         expires_at: ts(r.expires_at),
         ip: strOrNull(r.ip),
         ua: strOrNull(r.ua),
       })),
-      listings: listings.map((r) => ({
+      listings: context.scope==="finance"?[]:listings.map((r) => ({
         id: String(r.id),
         listing_no: num(r.listing_no),
         title: String(r.title),
@@ -229,7 +231,7 @@ export const adminUserDetail = createServerFn({ method: "POST" })
         created_at: ts(r.created_at),
         expires_at: tsOrNull(r.expires_at),
       })),
-      reviews: reviews.map((r) => ({
+      reviews: context.scope==="finance"?[]:reviews.map((r) => ({
         id: String(r.id),
         reviewer_id: strOrNull(r.reviewer_id),
         rating: num(r.rating),
@@ -237,7 +239,7 @@ export const adminUserDetail = createServerFn({ method: "POST" })
         reviewer_name: String(r.reviewer_name),
         created_at: ts(r.created_at),
       })),
-      reportsAgainst: reportsAgainst.map((r) => ({
+      reportsAgainst: context.scope==="finance"?[]:reportsAgainst.map((r) => ({
         id: String(r.id),
         listing_id: strOrNull(r.listing_id),
         reason: String(r.reason),
@@ -246,7 +248,7 @@ export const adminUserDetail = createServerFn({ method: "POST" })
         created_at: ts(r.created_at),
       })),
       store: store[0] ? { id: String(store[0].id), name: String(store[0].name), slug: String(store[0].slug), plan: String(store[0].plan) } : null,
-      log: log.map(mapAudit),
+      log: context.scope!=="owner"?[]:log.map(mapAudit),
     };
   });
 
@@ -292,14 +294,15 @@ async function assertAdminPassword(sql: Awaited<ReturnType<typeof getSql>>, admi
 
 export const adminSetUserRole = createServerFn({ method: "POST" })
   .middleware([adminMiddleware])
-  .validator(z.object({ userId: z.string().max(200), role: z.enum(["USER", "ADMIN"]), password: z.string().max(200).optional() }))
+  .validator(z.object({ userId: z.string().max(200), role: z.enum(["USER", "ADMIN"]), scope:z.enum(scopes).optional(), password: z.string().max(200).optional() }))
   .handler(async ({ context, data }) => {
-    if (data.userId === context.adminId && data.role !== "ADMIN") throw new Error("Kendi yönetici yetkinizi kaldıramazsınız.");
+    if (data.userId === context.adminId) throw new Error("Kendi yönetici yetkinizi kaldıramazsınız.");
     const sql = await getSql();
     const t = await targetProfile(sql, data.userId);
     if ((t.banned_at || t.deletion_requested_at) && data.role === "ADMIN") {
       throw new Error("Askıda veya silinme sürecindeki bir hesap yönetici yapılamaz.");
     }
+    if (data.role==="ADMIN" && !data.scope) throw new Error("Yönetici görevini seçin.");
     await assertAdminPassword(sql, context.adminId, data.password);
     if (data.role === "USER" && (await isBootstrapAdmin(sql, data.userId))) {
       throw new Error("Bu hesap ADMIN_EMAILS listesinde olduğu için yetkisi geri gelir. Önce listeden çıkarın.");
@@ -307,7 +310,7 @@ export const adminSetUserRole = createServerFn({ method: "POST" })
     await sql.transaction(async (tx) => {
       // Lock active admin rows in deterministic order to avoid deadlocks when demoting peers.
       const activeAdmins = await tx.query<{ user_id: string }>(
-        "select user_id from profiles where role = 'ADMIN' and banned_at is null and deletion_requested_at is null order by user_id for update",
+        "select user_id from profiles where role = 'ADMIN' and admin_scope='owner' and banned_at is null and deletion_requested_at is null order by user_id for update",
       );
       const lockedTarget = (
         await tx.query<{ banned_at: unknown; deletion_requested_at: unknown }>(
@@ -320,13 +323,14 @@ export const adminSetUserRole = createServerFn({ method: "POST" })
         throw new Error("Askıda veya silinme sürecindeki bir hesap yönetici yapılamaz.");
       }
       const others = activeAdmins.filter((row) => row.user_id !== data.userId);
-      if (data.role === "USER" && !others.length) throw new Error("Son yöneticinin yetkisi kaldırılamaz.");
-      await tx.query("update profiles set role = $2 where user_id = $1", [data.userId, data.role]);
+      if (!activeAdmins.some(row=>row.user_id===context.adminId)) throw new Error("Yetkiniz değişti.");
+      if ((data.role === "USER" || data.scope!=="owner") && !others.length) throw new Error("Son yöneticinin yetkisi kaldırılamaz.");
+      await tx.query("update profiles set role = $2, admin_scope=$3 where user_id = $1", [data.userId, data.role, data.role==="ADMIN" ? data.scope : "owner"]);
     });
     if (t.role !== data.role) {
       await notify(data.userId, "system", data.role === "ADMIN" ? "Yönetici yetkisi verildi" : "Yönetici yetkiniz kaldırıldı", "Hesabınızın yetkileri değişti. Bu değişikliği beklemiyorsanız hemen destek ekibine yazın.", "/profil");
     }
-    await audit(sql, context.adminId, "user.role", "user", data.userId, `${t.display_name}: rol ${t.role} → ${data.role}`);
+    await audit(sql, context.adminId, "user.role", "user", data.userId, `${t.display_name}: rol ${t.role} → ${data.role} ${data.scope ?? ""}`);
     return { ok: true as const };
   });
 
@@ -416,7 +420,7 @@ export const adminRevokeSessions = createServerFn({ method: "POST" })
 
 /** The internal note on its own: saving it must not re-validate or overwrite the member's profile. */
 export const adminSetUserNote = createServerFn({ method: "POST" })
-  .middleware([adminMiddleware])
+  .middleware([supportMiddleware])
   .validator(z.object({ userId: z.string().max(200), note: z.string().trim().max(2000) }))
   .handler(async ({ context, data }) => {
     const sql = await getSql();
@@ -519,7 +523,7 @@ export const adminDeleteUser = createServerFn({ method: "POST" })
 
 /** Adds (or with a negative amount, removes) doping credits. */
 export const adminGrantCredits = createServerFn({ method: "POST" })
-  .middleware([adminMiddleware])
+  .middleware([financeMiddleware])
   .validator(
     z.object({
       userId: z.string().max(200),
@@ -554,7 +558,7 @@ export const adminGrantCredits = createServerFn({ method: "POST" })
   });
 
 export const adminNotifyUser = createServerFn({ method: "POST" })
-  .middleware([adminMiddleware])
+  .middleware([supportMiddleware])
   .validator(
     z.object({
       userId: z.string().max(200),
@@ -572,3 +576,13 @@ export const adminNotifyUser = createServerFn({ method: "POST" })
     await audit(sql, context.adminId, "user.notify", "user", data.userId, `${t.display_name}: bildirim gönderildi — ${data.title}`);
     return { ok: true as const };
   });
+
+export const adminSellerSummary=createServerFn({method:"POST"})
+.middleware([moderationMiddleware])
+.validator(z.object({userId:z.string().min(1).max(200)}))
+.handler(async({data})=>{
+ const sql=await getSql()
+ const [row]=await sql.query<{display_name:string;created_at:string;banned:boolean;total:number;rejected:number}>(`select p.display_name,p.created_at,p.banned_at is not null as banned,count(l.id) as total,count(l.id) filter(where l.status='REJECTED') as rejected from profiles p left join listings l on l.user_id=p.user_id where p.user_id=$1 group by p.user_id,p.display_name,p.created_at,p.banned_at`,[data.userId])
+ if(!row)throw new Error("Üye bulunamadı.")
+ return {name:row.display_name,created:ts(row.created_at),banned:row.banned,total:num(row.total),rejected:num(row.rejected)}
+})

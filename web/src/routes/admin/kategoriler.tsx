@@ -1,4 +1,6 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import {useWorkspace} from "@/components/admin/workspace";
+import { useLeaveGuard } from "@/components/admin/use-leave-guard";
+import { useCallback, useRef, useState } from "react";
 import { createFileRoute } from "@tanstack/react-router";
 import { ChevronsDownUp, ChevronsUpDown, Download, FileJson, FileSpreadsheet, FolderPlus, FolderTree, Keyboard, MousePointerClick } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -18,6 +20,7 @@ export const Route = createFileRoute("/admin/kategoriler")({
 });
 
 function CategoriesPage() {
+  const {v2}=useWorkspace();
   const search = Route.useSearch();
   const navigate = Route.useNavigate();
   const { index, error, refetch, isLoading } = useCategoryTree();
@@ -32,15 +35,7 @@ function CategoriesPage() {
     dirtyRef.current = d;
     setDirty(d);
   }, []);
-  useEffect(() => {
-    if (!dirty) return;
-    const onUnload = (e: BeforeUnloadEvent) => {
-      e.preventDefault();
-      e.returnValue = "";
-    };
-    window.addEventListener("beforeunload", onUnload);
-    return () => window.removeEventListener("beforeunload", onUnload);
-  }, [dirty]);
+  useLeaveGuard(dirty);
 
   const select = useCallback(
     (id: string) => {
@@ -195,6 +190,7 @@ function CategoriesPage() {
         }
       />
 
+      {v2&&index&&<nav className="mb-4 flex gap-2 overflow-auto pb-1" aria-label="Ana kategorilere git">{index.children.get(null)?.map(id=><button key={id} className="flex shrink-0 items-center gap-3 rounded-xl border border-border bg-surface px-4 py-3 text-sm font-medium aria-pressed:border-primary aria-pressed:text-primary" aria-pressed={selectedId===id} onClick={()=>select(id)}>{index.byId.get(id)?.name}<b className="rounded-lg bg-elevated px-2 py-1 text-xs">{n(index.subtreeLive.get(id))}</b></button>)}</nav>}
       {help ? (
         <Card className="mb-4 grid gap-4 p-4 text-sm md:grid-cols-3">
           <div>
@@ -243,7 +239,7 @@ function CategoriesPage() {
           <Spinner /> Kategori ağacı yükleniyor…
         </Card>
       ) : (
-        <div className="grid gap-4 xl:grid-cols-[minmax(0,1fr)_minmax(0,1.05fr)]">
+        <div className="ws-tree grid gap-4 xl:grid-cols-[minmax(0,1fr)_minmax(0,1.05fr)]">
           <Card className="flex min-w-0 flex-col overflow-hidden">
             <div className="flex flex-wrap items-center gap-2 border-b border-border p-3">
               <SearchInput value={search.q ?? ""} onChange={(q) => void navigate({ search: (prev) => ({ ...prev, q: q || undefined }), replace: true })} placeholder="Ağaçta ara (ör. Satılık Daire, 520i)" className="min-w-0 flex-1" />

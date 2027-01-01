@@ -1,3 +1,5 @@
+import { permitted, scopes, type Scope } from "@/lib/admin-access";
+import { getSql } from "@/lib/db";
 import { createMiddleware } from "@tanstack/react-start";
 import { z } from "zod";
 import { authMiddleware } from "@/lib/auth/middleware";
@@ -7,16 +9,34 @@ import { requireAdmin } from "../helpers";
 import { clearCategoryCache } from "../category-cache";
 
 /** Signed-in ADMIN only; every admin server function runs behind this. */
-export const adminMiddleware = createMiddleware({ type: "function" })
+export const staffMiddleware = createMiddleware({ type: "function" })
   .middleware([authMiddleware])
   .server(async ({ next, context }) => {
     await requireAdmin(context.userId);
-    return next({ context: { adminId: context.userId } });
+    const sql = await getSql();
+    const [row] = await sql.query<{ admin_scope: Scope }>(
+      "select admin_scope from profiles where user_id=$1 and role='ADMIN' and banned_at is null and deletion_requested_at is null",
+      [context.userId],
+    );
+    if (!row || !scopes.includes(row.admin_scope)) throw new Error("Yönetim erişimi bulunamadı.");
+    return next({ context: { adminId: context.userId, scope: row.admin_scope } });
   });
 
 type QuerySql = Pick<Sql, "query">;
 
-export type AuditTarget = "listing" | "user" | "category" | "attribute" | "report" | "review" | "store" | "order" | "page" | "settings" | "broadcast" | "system";
+export type AuditTarget =
+  | "listing"
+  | "user"
+  | "category"
+  | "attribute"
+  | "report"
+  | "review"
+  | "store"
+  | "order"
+  | "page"
+  | "settings"
+  | "broadcast"
+  | "system";
 
 /** Record an admin write. Never throws: a failed log line must not undo the action. */
 export async function audit(
@@ -132,3 +152,73 @@ export function tsOrNull(value: unknown): string | null {
 export function strOrNull(value: unknown): string | null {
   return value == null || value === "" ? null : String(value);
 }
+
+export const adminMiddleware = createMiddleware({ type: "function" })
+  .middleware([staffMiddleware])
+  .server(async ({ next, context }) => {
+    if (!permitted(context.scope, "owner")) throw new Error("Bu işlem için yetkiniz yok.");
+    return next();
+  });
+
+export const dashboardMiddleware = createMiddleware({ type: "function" })
+  .middleware([staffMiddleware])
+  .server(async ({ next, context }) => {
+    if (!permitted(context.scope, "dashboard")) throw new Error("Bu işlem için yetkiniz yok.");
+    return next();
+  });
+
+export const moderationMiddleware = createMiddleware({ type: "function" })
+  .middleware([staffMiddleware])
+  .server(async ({ next, context }) => {
+    if (!permitted(context.scope, "moderation")) throw new Error("Bu işlem için yetkiniz yok.");
+    return next();
+  });
+
+export const catalogMiddleware = createMiddleware({ type: "function" })
+  .middleware([staffMiddleware])
+  .server(async ({ next, context }) => {
+    if (!permitted(context.scope, "catalog")) throw new Error("Bu işlem için yetkiniz yok.");
+    return next();
+  });
+
+export const categoryReadMiddleware = createMiddleware({ type: "function" })
+  .middleware([staffMiddleware])
+  .server(async ({ next, context }) => {
+    if (!permitted(context.scope, "categoryRead")) throw new Error("Bu işlem için yetkiniz yok.");
+    return next();
+  });
+
+export const userReadMiddleware = createMiddleware({ type: "function" })
+  .middleware([staffMiddleware])
+  .server(async ({ next, context }) => {
+    if (!permitted(context.scope, "userRead")) throw new Error("Bu işlem için yetkiniz yok.");
+    return next();
+  });
+
+export const supportMiddleware = createMiddleware({ type: "function" })
+  .middleware([staffMiddleware])
+  .server(async ({ next, context }) => {
+    if (!permitted(context.scope, "support")) throw new Error("Bu işlem için yetkiniz yok.");
+    return next();
+  });
+
+export const financeMiddleware = createMiddleware({ type: "function" })
+  .middleware([staffMiddleware])
+  .server(async ({ next, context }) => {
+    if (!permitted(context.scope, "finance")) throw new Error("Bu işlem için yetkiniz yok.");
+    return next();
+  });
+
+export const technicalMiddleware = createMiddleware({ type: "function" })
+  .middleware([staffMiddleware])
+  .server(async ({ next, context }) => {
+    if (!permitted(context.scope, "technical")) throw new Error("Bu işlem için yetkiniz yok.");
+    return next();
+  });
+
+export const listingReadMiddleware = createMiddleware({ type: "function" })
+  .middleware([staffMiddleware])
+  .server(async ({ next, context }) => {
+    if (!permitted(context.scope, "listingRead")) throw new Error("Bu işlem için yetkiniz yok.");
+    return next();
+  });

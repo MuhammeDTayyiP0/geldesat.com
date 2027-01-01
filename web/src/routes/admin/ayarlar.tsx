@@ -1,3 +1,5 @@
+import {refreshWebFlags} from "@/lib/use-flag";
+import { useLeaveGuard } from "@/components/admin/use-leave-guard";
 import { useCallback, useEffect, useState } from "react";
 import { createFileRoute } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
@@ -13,6 +15,7 @@ import type { Tone } from "@/components/admin/format";
 import { Card, CardHead, ErrorState, Field, FieldGroup, inputClass, PageHeader, Pill, Spinner, useConfirm } from "@/components/admin/ui";
 
 export const Route = createFileRoute("/admin/ayarlar")({
+  validateSearch:(s:Record<string,unknown>):{panel?:string}=>({panel:s.panel==="admin_v2"?"admin_v2":undefined}),
   component: SettingsPage,
 });
 
@@ -28,21 +31,15 @@ function compareSemver(a: string, b: string): number {
 
 function SettingsPage() {
   const q = useQuery({ queryKey: ["admin", "settings"], queryFn: () => adminGetSettings() });
-  const [section, setSection] = useState("moderation");
+  const {panel}=Route.useSearch()
+  const [section,setSection]=useState(panel?"features":"moderation")
+  useEffect(()=>{if(panel)setSection("features")},[panel])
   const [dirtyMap, setDirtyMap] = useState<Record<string, boolean>>({});
   const setCardDirty = useCallback((key: string, dirty: boolean) => {
     setDirtyMap((prev) => (Boolean(prev[key]) === dirty ? prev : { ...prev, [key]: dirty }));
   }, []);
   const anyDirty = Object.values(dirtyMap).some(Boolean);
-  useEffect(() => {
-    if (!anyDirty) return;
-    const onUnload = (e: BeforeUnloadEvent) => {
-      e.preventDefault();
-      e.returnValue = "";
-    };
-    window.addEventListener("beforeunload", onUnload);
-    return () => window.removeEventListener("beforeunload", onUnload);
-  }, [anyDirty]);
+  useLeaveGuard(anyDirty);
 
   if (q.error && !q.data) return <ErrorState error={q.error} onRetry={() => void q.refetch()} />;
   if (!q.data) {
@@ -56,6 +53,7 @@ function SettingsPage() {
   return (
     <div className="mx-auto max-w-[1100px]">
       <PageHeader icon={Settings2} title="Ayarlar" description="Site bilgileri, ilan onay politikası, özellik anahtarları ve mobil uygulama ayarları. Her değişiklik işlem kaydına yazılır." />
+      <div className="ws-settings">
       <nav aria-label="Ayar bölümleri" className="mb-5 flex flex-wrap gap-2">
         {Object.entries({moderation:"İlan onayı",site:"Site ve ödeme",features:"Özellik anahtarları",home:"Mobil ana sayfa",mobile:"Uygulama"}).map(([id,label]) => (
           <button key={id} type="button" aria-pressed={id === section} aria-controls={`settings-${id}`} onClick={() => setSection(id)}
@@ -82,7 +80,7 @@ function SettingsPage() {
           <MobileCard key={JSON.stringify(d.mobileApp)} config={d.mobileApp} onDirty={(v) => setCardDirty("mobile", v)} />
         </div>
       </div>
-    </div>
+    </div></div>
   );
 }
 
@@ -212,6 +210,10 @@ function flagStatus(rule: FlagRule): { label: string; tone: Tone } {
 function FeaturesCard({ features, onDirty }: { features: FlagRules; onDirty: (d: boolean) => void }) {
   const [value, setValue] = useState(features);
   const [open, setOpen] = useState<string | null>(null);
+  const {panel}=Route.useSearch();
+  const [term,setTerm]=useState(panel??"");
+  useEffect(()=>{if(panel)setTerm(panel)},[panel]);
+  const matches=(key:string)=>[key,CODE_FLAGS[key],value[key]?.description].join(" ").toLocaleLowerCase("tr").includes(term.trim().toLocaleLowerCase("tr"));
   const [newKey, setNewKey] = useState("");
   const { run, busy } = useRunner();
   const { confirm } = useConfirm();
@@ -246,14 +248,15 @@ function FeaturesCard({ features, onDirty }: { features: FlagRules; onDirty: (d:
         title={<span className="inline-flex items-center gap-2"><ToggleLeft className="size-4 text-primary" /> Özellik anahtarları</span>}
         description="Yeni bir özelliği önce yöneticilere, sonra üyelerin bir yüzdesine, en sonda herkese açın. Ana anahtar kapalıysa özellik herkeste kapanır. Değişiklik yeni açılışlara hemen, açık sayfa ve uygulamalara birkaç dakika içinde yansır."
       />
-      {missing.length ? (
+      <div className="p-4"><input className={inputClass} aria-label="Özellik ara" placeholder="Anahtar adı veya açıklama ara…" value={term} onChange={e=>setTerm(e.target.value)}/></div>
+      {missing.filter(matches).length ? (
         <div className="border-b border-border bg-primary/5 px-4 py-3">
           <p className="text-sm font-semibold">Kodda var, panelde yok</p>
           <p className="mt-0.5 text-xs text-muted">
             Bu özellikler kodda hazır ama henüz kimseye açık değil. Ekleyince yalnızca yöneticilere açık başlar; kendi hesabınızda deneyip yüzdeyi sonra seçin ve kaydedin.
           </p>
           <ul className="mt-2 space-y-1.5">
-            {missing.map((key) => (
+            {missing.filter(matches).map((key) => (
               <li key={key} className="flex flex-wrap items-center gap-2">
                 <span className="font-mono text-sm font-medium">{key}</span>
                 <span className="min-w-0 flex-1 text-xs text-muted">{CODE_FLAGS[key]}</span>
@@ -273,7 +276,7 @@ function FeaturesCard({ features, onDirty }: { features: FlagRules; onDirty: (d:
         </div>
       ) : null}
       <ul className="divide-y divide-border">
-        {Object.entries(value).map(([key, rule]) => {
+        {Object.entries(value).filter(([key])=>matches(key)).map(([key, rule]) => {
           const status = flagStatus(rule);
           const expanded = open === key;
           return (
@@ -409,7 +412,7 @@ function FeaturesCard({ features, onDirty }: { features: FlagRules; onDirty: (d:
           <Button size="sm" variant="ghost" onClick={() => setValue(features)}>
             Geri al
           </Button>
-          <Button size="sm" disabled={busy} onClick={() => void run(() => adminSaveAppConfig({ data: { key: "features", value } }), "Özellik anahtarları kaydedildi.")}>
+          <Button size="sm" disabled={busy} onClick={() => void run(async () => {const result=await adminSaveAppConfig({ data: { key: "features", value } }); await refreshWebFlags().catch(()=>toast.error("Anahtarlar kaydedildi. Paneli yenileyin."));return result;}, "Özellik anahtarları kaydedildi.")}>
             <Save className="size-4" /> Kaydet
           </Button>
         </div>

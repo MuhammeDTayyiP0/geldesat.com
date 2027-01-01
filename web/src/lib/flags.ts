@@ -45,6 +45,7 @@ export const VERSION_PATTERN = /^\d+\.\d+\.\d+$/;
  * `useFlag("…")` name is not listed, or a listed one is no longer read.
  */
 export const CODE_FLAGS: Record<string, string> = {
+  admin_v2: "Yönetim panelinde V1 ve yeni V2 çalışma alanı arasında geçiş.",
   kesif_v2: "Ana sayfada şehre göre arama, kişiselleştirilmiş sıralama ve fotoğraflı vitrin.",
   magaza_vitrini: "Kurumsal profillerde mağazanın kendi ilanlarından oluşturulan etkileşimli kapak.",
   sohbet_esitleme_v2: "Kesilen bağlantılardan sonra sohbet değişikliklerini sayfa sayfa tamamlar.",

@@ -1,3 +1,4 @@
+import {useWorkspace} from "@/components/admin/workspace";
 import { createFileRoute } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
 import { Activity, CheckCircle2, Database, HardDrive, Mail, PlayCircle, RefreshCw, Server, Trash2, XCircle } from "lucide-react";
@@ -40,6 +41,7 @@ function uptime(s: number) {
 }
 
 function SystemPage() {
+  const {v2,scope}=useWorkspace();
   const q = useQuery({ queryKey: ["admin", "system"], queryFn: () => adminSystemInfo(), refetchInterval: 60_000 });
   const { run, busy } = useRunner();
   const { confirm } = useConfirm();
@@ -71,13 +73,14 @@ function SystemPage() {
         </Card>
       ) : (
         <div className="space-y-4">
-          <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
+          <div className="grid grid-cols-2 gap-3 md:grid-cols-4" data-summary="">
             <StatCard label="Veritabanı boyutu" value={d.database.size ? bytes(d.database.size) : "—"} icon={Database} hint={d.database.source === "postgres" ? "PostgreSQL" : "PGLite (bellek içi)"} tone={d.database.source === "postgres" ? "primary" : "danger"} />
             <StatCard label="Görsel verisi" value={bytes(d.database.imageBytes)} icon={HardDrive} tone="violet" hint="ilan, sohbet, profil fotoğrafları" />
             <StatCard label="Açık oturum" value={n(d.database.sessions)} icon={Server} tone="ok" />
             <StatCard label="Çalışma süresi" value={uptime(d.runtime.uptime)} icon={Activity} hint={`Node ${d.runtime.node} · ${d.runtime.env} · Bellek ${bytes(d.runtime.rss)}`} />
           </div>
 
+          {v2&&<section className="ws-panel p-5"><div className="mb-3 flex flex-wrap justify-between gap-3"><h2 className="font-semibold">Yapılandırma durumu</h2><span className="text-sm">{d.checks.filter(c=>c.ok).length} / {d.checks.length} kontrol tamam</span></div><div className="flex gap-1">{d.checks.map(c=><span key={c.key} title={c.label} className={c.ok?"h-2 flex-1 rounded-sm bg-ok":"h-2 flex-1 rounded-sm bg-danger"}/>)}</div><p className="mt-3 text-sm text-muted">{d.checks.filter(c=>!c.ok).map(c=>c.label).join(" · ")||"Tüm kontroller tamamlandı."}</p></section>}
           <div className="grid gap-4 lg:grid-cols-2">
             <Card>
               <CardHead title="Yapılandırma kontrolleri" description="Ortam değişkenlerinin varlığı (değerler gösterilmez)" />
@@ -109,8 +112,8 @@ function SystemPage() {
                     <Button
                       size="sm"
                       variant="outline"
-                      disabled={busy || (m.task === "digest" && !mailOk)}
-                      title={m.task === "digest" && !mailOk ? "SMTP yapılandırılmamış" : undefined}
+                      disabled={scope!=="owner" || busy || (m.task === "digest" && !mailOk)}
+                      title={scope!=="owner"?"Bakımı süper yönetici çalıştırabilir":m.task === "digest" && !mailOk ? "SMTP yapılandırılmamış" : undefined}
                       onClick={() => void maintenance(m.task, `${m.title} çalıştırılsın mı?`, m.body)}
                     >
                       Çalıştır

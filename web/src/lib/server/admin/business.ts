@@ -4,7 +4,7 @@ import { getSql } from "@/lib/db";
 import { liveSql } from "@/lib/listing-status";
 import { newId, num, slugify } from "@/lib/utils";
 import { normalizeTrPhone, notify } from "../helpers";
-import { adminMiddleware, audit, likeTerm, paged, paging, PageInput, strOrNull, ts, tsOrNull, Where } from "./common";
+import { adminMiddleware, financeMiddleware, audit, likeTerm, paged, paging, PageInput, strOrNull, ts, tsOrNull, Where } from "./common";
 
 /* ───────────────────────────── Stores ───────────────────────────── */
 
@@ -461,7 +461,7 @@ function likePrefix(q: string): string {
 }
 
 export const adminListCreditOrders = createServerFn({ method: "POST" })
-  .middleware([adminMiddleware])
+  .middleware([financeMiddleware])
   .validator(z.object({ status: z.enum(["ALL", "PENDING", "PAID", "REJECTED", "CANCELLED"]).default("ALL"), q: z.string().trim().max(120).optional(), ...PageInput }))
   .handler(async ({ data }) => {
     const sql = await getSql();
@@ -477,7 +477,7 @@ export const adminListCreditOrders = createServerFn({ method: "POST" })
     const [rows, count, totals] = await Promise.all([
       sql.query<Record<string, unknown>>(
         `select o.*, coalesce(p.display_name, 'Üye') as buyer_name, u.email as buyer_email
-         ${from} ${w.sql} order by (o.status = 'PENDING') desc, o.created_at desc limit ${limit} offset ${offset}`,
+         ${from} ${w.sql} order by (o.status = 'PENDING') desc, o.created_at desc, o.id limit ${limit} offset ${offset}`,
         w.params,
       ),
       sql.query<{ n: number }>(`select count(*) as n ${from} ${w.sql}`, w.params),
@@ -513,7 +513,7 @@ export const adminListCreditOrders = createServerFn({ method: "POST" })
   });
 
 export const adminResolveCreditOrder = createServerFn({ method: "POST" })
-  .middleware([adminMiddleware])
+  .middleware([financeMiddleware])
   .validator(
     z.object({
       id: z.string().max(200),
@@ -573,7 +573,7 @@ export const adminResolveCreditOrder = createServerFn({ method: "POST" })
   });
 
 export const adminCreditLedger = createServerFn({ method: "POST" })
-  .middleware([adminMiddleware])
+  .middleware([financeMiddleware])
   .validator(
     z.object({
       userId: z.string().max(200).optional(),
@@ -596,7 +596,7 @@ export const adminCreditLedger = createServerFn({ method: "POST" })
     const from = 'from credit_ledger c left join profiles p on p.user_id = c.user_id left join "user" u on u.id = c.user_id';
     const [rows, count] = await Promise.all([
       sql.query<Record<string, unknown>>(
-        `select c.*, coalesce(p.display_name, 'Üye') as user_name ${from} ${w.sql} order by c.created_at desc limit ${limit} offset ${offset}`,
+        `select c.*, coalesce(p.display_name, 'Üye') as user_name ${from} ${w.sql} order by c.created_at desc, c.id limit ${limit} offset ${offset}`,
         w.params,
       ),
       sql.query<{ n: number }>(`select count(*) as n ${from} ${w.sql}`, w.params),
@@ -615,3 +615,16 @@ export const adminCreditLedger = createServerFn({ method: "POST" })
       data.pageSize,
     );
   });
+
+export const adminReceipts=createServerFn({method:"GET"}).middleware([financeMiddleware]).handler(async()=>{
+ const sql=await getSql()
+ return loadReceipts(sql)
+})
+export async function loadReceipts(sql:Awaited<ReturnType<typeof getSql>>){
+ const rows=await sql.query<{day:string;amount:number;orders:number}>(`
+ with dates as (select (now() at time zone 'Europe/Istanbul')::date - i as day from generate_series(0,29) i),
+ payments as (select (resolved_at at time zone 'Europe/Istanbul')::date as day,sum(price) as amount,count(*) as orders
+ from credit_orders where status='PAID' and resolved_at>=now()-interval '31 days' group by 1)
+ select to_char(dates.day,'YYYY-MM-DD') as day,coalesce(amount,0) as amount,coalesce(orders,0) as orders from dates left join payments using(day) order by dates.day`)
+ return rows.map(r=>({day:r.day,amount:num(r.amount),orders:num(r.orders)}))
+}

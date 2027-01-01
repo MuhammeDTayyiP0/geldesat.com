@@ -48,6 +48,8 @@ export function useFlag(name: string): boolean {
   return useFlags()[name] === true;
 }
 
+export async function refreshWebFlags(){publish(await getWebFlags())}
+
 /** Keeps the flags fresh while the tab is open. Mounted once, in the root shell. */
 export function useFlagRefresh() {
   useEffect(() => {

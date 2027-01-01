@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext, useMemo, useState } from "react";
+import { createContext, useCallback, useContext, useMemo, useRef, useState } from "react";
 import { useQuery, useQueryClient, type QueryKey } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { adminCategoryTree, type AdminCategory } from "@/lib/server/admin/categories";
@@ -11,8 +11,11 @@ export function useRunner() {
   const qc = useQueryClient();
   const [inFlight, setInFlight] = useState(0);
   const busy = inFlight > 0;
+  const locked = useRef(false);
   const run = useCallback(
     async <T>(fn: () => Promise<T>, success?: string | ((r: T) => string), invalidateKeys: QueryKey[] = [["admin"]]): Promise<T | undefined> => {
+      if (locked.current) return;
+      locked.current = true;
       setInFlight((c) => c + 1);
       try {
         const r = await fn();
@@ -23,6 +26,7 @@ export function useRunner() {
         toast.error(errorMessage(e));
         return undefined;
       } finally {
+        locked.current = false;
         setInFlight((c) => Math.max(0, c - 1));
       }
     },
@@ -244,9 +248,11 @@ export function useListingActions() {
         const ok = await confirm({ title: `${ids.length} ilan için işlem yapılsın mı?`, confirmLabel: "Devam et" });
         if (!ok) return false;
       }
+      const requestId = crypto.randomUUID?.();
       const result = await run(
-        () => adminListingsAction({ data: { ids, action, reason, days, categoryId, notify: true } }),
+        () => adminListingsAction({ data: { ids, action, reason, days, categoryId, requestId, notify: true } }),
         (r) => r.summary,
+        ["listings","listing","moderation-queue","reports","counters","dashboard","categories","user","users","audit","stores","listing-cities","seller-summary"].map(k=>["admin",k]),
       );
       return Boolean(result);
     },

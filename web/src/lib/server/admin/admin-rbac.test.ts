@@ -37,3 +37,42 @@ test("audit writes structured records to admin_audit_log without throwing on lon
   assert.equal(rows[0].action, "listing.approve");
   assert.equal(rows[0].summary.length, 500);
 });
+
+import { loadDashboard } from "./dashboard";
+import { loadReceipts } from "./business";
+import { permitted, canVisit, scopes } from "@/lib/admin-access";
+
+test("scopes separate moderation, money, support and administrative access", () => {
+  for (const scope of scopes) {
+    assert.equal(permitted(scope, "owner"), scope === "owner");
+    assert.equal(canVisit(scope, "/admin/ayarlar"), scope === "owner");
+    assert.equal(canVisit(scope, "/admin/finans"), ["owner", "finance"].includes(scope));
+    assert.equal(canVisit(scope, "/admin/moderasyon"), ["owner", "moderator"].includes(scope));
+    assert.equal(permitted(scope, "userRead"), ["owner", "finance", "support"].includes(scope));
+  }
+});
+test("migrated profiles retain full admin scope and duplicate action IDs are ignored", async () => {
+  const [row] = await sql.query<{ admin_scope: string }>(
+    "insert into profiles (user_id,display_name,role) values ('adm-2','Deneme','ADMIN') returning admin_scope",
+  );
+  assert.equal(row.admin_scope, "owner");
+  const statement =
+    "insert into admin_action_requests (admin_id,request_id) values ('adm-2','00000000-0000-4000-8000-000000000001') on conflict do nothing returning request_id";
+  assert.equal((await sql.query(statement)).length, 1);
+  assert.equal((await sql.query(statement)).length, 0);
+});
+test("receipt totals agree with dashboard and exclude pending payments, analyst gets aggregates only", async () => {
+  await sql.query(
+    "insert into credit_orders (id,user_id,sku,credits,price,status,resolved_at) values ('test-paid','adm-1','test',10,125,'PAID',now()),('test-wait','adm-1','test',10,75,'PENDING',null)",
+  );
+  const d = await loadDashboard(sql, 7, false);
+  assert.equal(d.series.length, 7);
+  assert.equal(d.kpi.paid_today, 125);
+  assert.equal(d.kpi.pending_amount, 75);
+  assert.equal(d.series.at(-1)?.revenue, 125);
+  assert.deepEqual([d.pending, d.recentUsers, d.recentAudit], [[], [], []]);
+  const receipts = await loadReceipts(sql);
+  assert.equal(receipts.length, 30);
+  assert.equal(receipts.at(-1)?.amount, 125);
+  assert.equal(receipts.at(-1)?.orders, 1);
+});

@@ -1,6 +1,9 @@
-import { useEffect } from "react";
+import {useWorkspace} from "@/components/admin/workspace";
+import {Directory} from "@/components/admin/v2/Views";
+import {ExportAll} from "@/components/admin/ExportAll";
+import { useEffect, useState } from "react";
 import { createFileRoute } from "@tanstack/react-router";
-import { keepPreviousData, useQuery } from "@tanstack/react-query";
+import { useQuery } from "@tanstack/react-query";
 import { BadgeCheck, Download, Eye, LayoutList, Users } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { adminListUsers } from "@/lib/server/admin/users";
@@ -54,6 +57,8 @@ export const Route = createFileRoute("/admin/kullanicilar")({
 });
 
 function UsersPage() {
+  const {v2}=useWorkspace();
+  const [visual,setVisual]=useState(true);
   const search = Route.useSearch();
   const navigate = Route.useNavigate();
   const set = (patch: Partial<Search>, resetPage = true) =>
@@ -68,7 +73,7 @@ function UsersPage() {
     page: search.page ?? 1,
     pageSize: search.pageSize ?? 25,
   } as const;
-  const query = useQuery({ queryKey: ["admin", "users", filter], queryFn: () => adminListUsers({ data: filter }), placeholderData: keepPreviousData });
+  const query = useQuery({ queryKey: ["admin", "users", filter], queryFn: () => adminListUsers({ data: filter }) });
   const lastPage = query.data?.pages;
   useEffect(() => {
     if (lastPage && filter.page > lastPage) {
@@ -77,23 +82,10 @@ function UsersPage() {
   }, [lastPage, filter.page, navigate]);
   const rows = query.data?.rows ?? [];
   const t = query.data?.totals;
-
-  return (
-    <div className="mx-auto max-w-[1400px]">
-      <PageHeader
-        icon={Users}
-        title="Kullanıcılar"
-        description="Üyeleri arayın; profil, oturum, askıya alma ve yetki işlemlerini yönetin."
-        actions={
-          <Button
-            size="sm"
-            variant="outline"
-            disabled={!rows.length}
-            onClick={() =>
-              downloadCsv(
+  function exportCsv(records:typeof rows = rows){downloadCsv(
                 `uyeler-${new Date().toISOString().slice(0, 10)}.csv`,
                 ["Ad", "E-posta", "Telefon", "İl", "Rol", "İlan", "Yayında", "Kayıt", "Son görülme", "Durum"],
-                rows.map((u) => [
+                records.map((u) => [
                   u.display_name,
                   u.email,
                   u.phone,
@@ -105,15 +97,29 @@ function UsersPage() {
                   u.last_seen_at?.slice(0, 10),
                   u.banned_at ? "Askıda" : u.deletion_requested_at ? "Silinme sürecinde" : "Aktif",
                 ]),
-              )
-            }
+              ); }
+
+  return (
+    <div className="mx-auto max-w-[1400px]">
+      <PageHeader
+        icon={Users}
+        title="Kullanıcılar"
+        description="Üyeleri arayın; profil, oturum, askıya alma ve yetki işlemlerini yönetin."
+        actions={<>
+          <Button
+            size="sm"
+            variant="outline"
+            disabled={!rows.length}
+            onClick={()=>exportCsv()}
           >
             <Download className="size-4" /> CSV (bu sayfa)
           </Button>
+          {v2&&<div className="ws-segments"><button aria-pressed={visual} onClick={()=>setVisual(true)}>Üye kartları</button><button aria-pressed={!visual} onClick={()=>setVisual(false)}>Liste</button></div>}
+          <ExportAll disabled={!rows.length} load={page=>adminListUsers({data:{...filter,page,pageSize:200}})} id={r=>r.user_id} save={exportCsv}/></>
         }
       />
 
-      <div className="mb-4 grid grid-cols-2 gap-3 md:grid-cols-4">
+      <div className="mb-4 grid grid-cols-2 gap-3 md:grid-cols-4" data-summary="">
         <StatCard label="Toplam üye" value={t ? n(t.all) : "—"} hint={`${t ? n(t.admins) : "—"} yönetici`} />
         <StatCard label="Son 7 günde katılan" value={t ? n(t.new_7d) : "—"} tone="ok" />
         <StatCard label="Son 24 saatte aktif" value={t ? n(t.active_24h) : "—"} tone="violet" />
@@ -173,6 +179,8 @@ function UsersPage() {
           <SkeletonRows rows={8} />
         ) : !rows.length ? (
           <EmptyState icon={Users} title="Üye bulunamadı" description="Arama veya filtreleri değiştirin." />
+        ) : v2&&visual ? (
+           <Directory rows={rows} />
         ) : (
           <Table className={query.isFetching ? "opacity-70" : undefined}>
             <thead>

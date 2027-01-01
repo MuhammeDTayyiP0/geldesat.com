@@ -2,7 +2,7 @@ import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
 import { getSql } from "@/lib/db";
 import { asJson, num, slugify } from "@/lib/utils";
-import { adminMiddleware, audit } from "./common";
+import { catalogMiddleware, audit } from "./common";
 
 export const ATTRIBUTE_TYPES = ["SELECT", "MULTI", "NUMBER", "BOOLEAN", "TEXT"] as const;
 export type AttributeType = (typeof ATTRIBUTE_TYPES)[number];
@@ -20,7 +20,7 @@ export type AdminAttribute = {
 
 /** The attribute library with how many categories use each one. */
 export const adminListAttributes = createServerFn({ method: "GET" })
-  .middleware([adminMiddleware])
+  .middleware([catalogMiddleware])
   .handler(async () => {
     const sql = await getSql();
     const rows = await sql.query<Record<string, unknown>>(
@@ -50,7 +50,7 @@ export const adminListAttributes = createServerFn({ method: "GET" })
 
 /** Categories an attribute is attached to, with their paths, and how many listings carry a value. */
 export const adminAttributeUsage = createServerFn({ method: "POST" })
-  .middleware([adminMiddleware])
+  .middleware([catalogMiddleware])
   .validator(z.object({ id: z.string().max(200) }))
   .handler(async ({ data }) => {
     const sql = await getSql();
@@ -97,7 +97,7 @@ const SaveInput = z.object({
 });
 
 export const adminSaveAttribute = createServerFn({ method: "POST" })
-  .middleware([adminMiddleware])
+  .middleware([catalogMiddleware])
   .validator(SaveInput)
   .handler(async ({ context, data }) => {
     const sql = await getSql();
@@ -172,7 +172,7 @@ export const adminSaveAttribute = createServerFn({ method: "POST" })
   });
 
 export const adminDeleteAttribute = createServerFn({ method: "POST" })
-  .middleware([adminMiddleware])
+  .middleware([catalogMiddleware])
   .validator(z.object({ id: z.string().max(200) }))
   .handler(async ({ context, data }) => {
     const sql = await getSql();

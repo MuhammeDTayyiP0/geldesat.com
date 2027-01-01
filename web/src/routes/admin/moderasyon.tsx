@@ -1,3 +1,5 @@
+import {ReviewQueue} from "@/components/admin/v2/ReviewQueue";
+import {useWorkspace} from "@/components/admin/workspace";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { createFileRoute } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
@@ -15,11 +17,15 @@ export const Route = createFileRoute("/admin/moderasyon")({
 });
 
 function ModerationPage() {
+  const {v2}=useWorkspace();
+  const [page,setPage]=useState(1);
   const queue = useQuery({
-    queryKey: ["admin", "moderation-queue"],
-    queryFn: () => adminListListings({ data: { status: "PENDING", sort: "oldest", page: 1, pageSize: 100, flag: "none" } }),
+    queryKey: ["admin", "moderation-queue",page],
+    queryFn: () => adminListListings({ data: { status: "PENDING", sort: "oldest", page, pageSize: 100, flag: "none" } }),
     refetchInterval: 60_000,
   });
+  const pages=queue.data?.pages;
+  useEffect(()=>{if(pages!=null && page>Math.max(1,pages))setPage(Math.max(1,pages))},[page,pages]);
   const rows = useMemo(() => queue.data?.rows ?? [], [queue.data]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [handled, setHandled] = useState(0);
@@ -55,6 +61,7 @@ function ModerationPage() {
   }
 
   function cancelAdvance() {
+    void queue.refetch();
     pendingNextIdRef.current = null;
   }
 
@@ -79,10 +86,10 @@ function ModerationPage() {
         title="Onay kuyruğu"
         description={
           queue.data
-            ? `${n(queue.data.total)} ilan onay bekliyor${rows[0] ? ` · en eskisi ${age(rows[0].created_at)} süredir bekliyor` : ""}${handled ? ` · bu oturumda ${handled} karar` : ""}`
+            ? `${n(queue.data.total)} ilan onay bekliyor${page===1 && rows[0] ? ` · en eskisi ${age(rows[0].created_at)} süredir bekliyor` : ""}${handled ? ` · bu oturumda ${handled} karar` : ""}`
             : "Bekleyen ilanlar yükleniyor…"
         }
-        actions={<ShortcutHelp />}
+        actions={<>{pages&&pages>1?<div className="flex items-center gap-2 text-sm"><Button variant="outline" size="sm" disabled={page===1} onClick={()=>setPage(page-1)}>Önceki</Button>{page} / {pages}<Button variant="outline" size="sm" disabled={page>=pages} onClick={()=>setPage(page+1)}>Sonraki</Button></div>:null}<ShortcutHelp /></>}
       />
 
       {queue.error && !queue.data ? (
@@ -98,8 +105,8 @@ function ModerationPage() {
           <EmptyState icon={Check} title="Tebrikler, kuyruk boş!" description="Onay bekleyen ilan kalmadı. Yeni ilanlar geldikçe burada görünecek." />
         </Card>
       ) : (
-        <div className="grid gap-4 lg:grid-cols-[300px_1fr]">
-          <Card className="max-h-[42dvh] overflow-x-hidden overflow-y-auto lg:sticky lg:top-20 lg:max-h-[calc(100dvh-7rem)]">
+        <div className="ws-review grid gap-4 lg:grid-cols-[300px_minmax(0,1fr)]">
+          {v2?<ReviewQueue rows={rows} current={selectedId} select={setSelectedId}/>:<Card className="max-h-[42dvh] overflow-x-hidden overflow-y-auto lg:sticky lg:top-20 lg:max-h-[calc(100dvh-7rem)]">
             <ul className="divide-y divide-border">
               {rows.map((r, i) => (
                 <li key={r.id}>
@@ -108,7 +115,7 @@ function ModerationPage() {
                     onClick={() => setSelectedId(r.id)}
                     className={cn("flex w-full items-center gap-3 px-3 py-2.5 text-left", r.id === selectedId ? "bg-primary/8 ring-1 ring-inset ring-primary/30" : "hover:bg-elevated/60")}
                   >
-                    <span className="w-5 shrink-0 text-right text-[11px] tabular-nums text-subtle">{i + 1}</span>
+                    <span className="w-5 shrink-0 text-right text-[11px] tabular-nums text-subtle">{(page-1)*100+i + 1}</span>
                     <Thumb src={r.cover ? photoSrc(r.cover, 240) : null} className="size-10" />
                     <div className="min-w-0 flex-1">
                       <p className={cn("truncate text-sm", r.id === selectedId ? "font-semibold text-primary" : "font-medium")}>{r.title}</p>
@@ -120,14 +127,14 @@ function ModerationPage() {
                 </li>
               ))}
             </ul>
-            {queue.data && queue.data.total > rows.length ? <p className="border-t border-border px-3 py-2 text-center text-[11px] text-muted">İlk {rows.length} ilan gösteriliyor</p> : null}
-          </Card>
+            {queue.data && queue.data.total > rows.length ? <p className="border-t border-border px-3 py-2 text-center text-[11px] text-muted">{(page-1)*100+1}–{(page-1)*100+rows.length} arası gösteriliyor</p> : null}
+          </Card>}
 
           {selectedId ? (
             <Reviewer
               key={selectedId}
               id={selectedId}
-              position={position + 1}
+              position={(page-1)*100 + position + 1}
               total={queue.data?.total ?? rows.length}
               onStep={step}
               onPrepareAdvance={prepareAdvanceFrom}
@@ -162,6 +169,8 @@ function Reviewer({
   const { run, busy } = useRunner();
   const { act } = useListingActions();
   const { openListing, openUser } = useSheets();
+  const {v2}=useWorkspace();
+  const [gallery,setGallery]=useState(false);
   const [photo, setPhoto] = useState(0);
   const [lightboxOpen, setLightboxOpen] = useState(false);
   const [rejecting, setRejecting] = useState(false);
@@ -174,13 +183,14 @@ function Reviewer({
   }
 
   async function decide(action: "approve" | "reject", why?: string) {
+    if(busy || !q.data)return;
     onPrepareAdvance(id);
     const r = await run(
-      () => adminListingsAction({ data: { ids: [id], action, reason: why, notify: true } }),
+      () => adminListingsAction({ data: { ids: [id], action, reason: why, pendingOnly: true, reviewedAt:q.data?.listing.updated_at, notify: true } }),
       action === "approve" ? "İlan onaylandı ve yayına alındı." : "İlan reddedildi; satıcıya bildirildi.",
     );
     if (r) onDecided(id);
-    else onCancelAdvance();
+    else {onCancelAdvance(); await q.refetch();}
   }
 
   // Keyboard shortcuts while no text field has focus.
@@ -194,12 +204,6 @@ function Reviewer({
     if (e.ctrlKey || e.metaKey || e.altKey || busy || e.repeat || !q.data) return;
     if (document.querySelector("[role=dialog]")) return;
     if (t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.isContentEditable)) {
-      // "R, then 1-7": with the box still empty a digit picks a ready reason.
-      const preset = t === reasonRef.current && !reasonRef.current.value && /^[1-7]$/.test(e.key) ? REJECT_REASONS[Number(e.key) - 1] : undefined;
-      if (preset) {
-        e.preventDefault();
-        void decide("reject", preset);
-      }
       return;
     }
     const key = e.key.toLowerCase();
@@ -222,7 +226,7 @@ function Reviewer({
       setPhoto((p) => Math.max(0, p - 1));
     } else if (rejecting && /^[1-7]$/.test(e.key)) {
       const preset = REJECT_REASONS[Number(e.key) - 1];
-      if (preset) void decide("reject", preset);
+      if (preset) { setReason(preset); reasonRef.current?.focus(); }
     } else if (key === "c") {
       void act([id], "move");
     } else if (key === "e") {
@@ -287,7 +291,8 @@ function Reviewer({
 
         <div className="grid gap-0 xl:grid-cols-[minmax(0,1.15fr)_minmax(0,1fr)]">
           <div className="border-b border-border bg-elevated/40 p-4 xl:border-b-0 xl:border-r">
-            {current ? (
+            {v2&&images.length>1&&<div className="mb-3 flex justify-between gap-2 text-xs"><div className="ws-segments"><button aria-pressed={!gallery} onClick={()=>setGallery(false)}>Tekli</button><button aria-pressed={gallery} onClick={()=>setGallery(true)}>Tüm fotoğraflar</button></div><span className="self-center text-muted">{images.length} fotoğraf</span></div>}
+            {v2&&gallery&&images.length>1?<div className="grid grid-cols-2 gap-2">{images.map((url,i)=><button key={url+i} aria-label={(i+1)+". fotoğrafı büyüt"} onClick={()=>{setPhoto(i);setLightboxOpen(true)}}><img className="aspect-square w-full rounded-xl object-cover" src={photoSrc(url,480)} alt=""/></button>)}</div>:current ? (
               <>
                 <button
                   type="button"
@@ -403,7 +408,7 @@ function Reviewer({
                   key={r}
                   type="button"
                   disabled={busy}
-                  onClick={() => void decide("reject", r)}
+                  onClick={() => {setReason(r); reasonRef.current?.focus();}}
                   className="inline-flex items-center gap-1.5 rounded-lg border border-border px-2.5 py-1.5 text-left text-xs hover:border-danger/40 hover:bg-danger-solid/5 hover:text-danger"
                 >
                   <Kbd>{i + 1}</Kbd> {r}
@@ -414,10 +419,10 @@ function Reviewer({
               className="flex gap-2"
               onSubmit={(e) => {
                 e.preventDefault();
-                if (reason.trim()) void decide("reject", reason.trim());
+                if (!busy && reason.trim()) void decide("reject", reason.trim());
               }}
             >
-              <input ref={reasonRef} value={reason} onChange={(e) => setReason(e.target.value)} placeholder="Başka bir gerekçe yazın ve Enter'a basın…" className="h-9 flex-1 rounded-lg border border-border px-3 text-sm outline-none focus:border-danger focus:ring-2 focus:ring-danger/15" />
+              <input ref={reasonRef} maxLength={500} value={reason} onChange={(e) => setReason(e.target.value)} placeholder="Gerekçe yazın veya yukarıdan seçin…" className="h-9 min-w-0 flex-1 rounded-lg border border-border px-3 text-sm outline-none focus:border-danger focus:ring-2 focus:ring-danger/15" />
               <Button type="submit" size="sm" variant="danger" disabled={busy || !reason.trim()}>
                 Reddet
               </Button>
@@ -505,7 +510,7 @@ function ShortcutHelp() {
         <div className="absolute right-0 z-30 mt-2 w-64 rounded-xl border border-border bg-surface p-3 text-xs shadow-xl">
           {[
             ["A", "Onayla"],
-            ["R", "Reddet (1-7 hazır gerekçe)"],
+            ["R", "Ret gerekçesi seç"],
             ["J / ↓", "Sonraki ilan"],
             ["K / ↑", "Önceki ilan"],
             ["← →", "Fotoğraflar arasında gez"],

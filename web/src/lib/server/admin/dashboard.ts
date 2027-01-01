@@ -3,7 +3,7 @@ import { z } from "zod";
 import { getSql } from "@/lib/db";
 import { liveSql } from "@/lib/listing-status";
 import { asJson, num } from "@/lib/utils";
-import { adminMiddleware, IST, likeTerm, ts, tsOrNull } from "./common";
+import { adminMiddleware, dashboardMiddleware, staffMiddleware, IST, likeTerm, ts, tsOrNull } from "./common";
 
 const KPI_SQL = `with
   l as (
@@ -48,6 +48,10 @@ select
   l.*, p.*, m.*, r.*,
   (select count(*) from conversations where updated_at > now() - interval '7 days') as conversations_7d,
   (select count(*) from credit_orders where status='PENDING') as orders_pending,
+  (select count(*) from store_applications where status='PENDING') as applications_pending,
+  (select coalesce(sum(price),0) from credit_orders where status='PENDING') as pending_amount,
+  (select coalesce(sum(price),0) from credit_orders where status='PAID' and resolved_at >= $1::timestamptz) as paid_today,
+  (select count(*) from profiles where last_seen_at >= now() - interval '5 minutes') as seen_recently,
   (select count(*) from stores) as stores_total,
   (select count(*) from reviews) as reviews_total,
   (select count(*) from phone_reveals where created_at > now() - interval '7 days') as phone_reveals_7d,
@@ -65,11 +69,15 @@ async function todayStart(sql: Awaited<ReturnType<typeof getSql>>): Promise<stri
 
 /** Everything the dashboard shows, in one round trip from the client. */
 export const adminDashboard = createServerFn({ method: "POST" })
-  .middleware([adminMiddleware])
+  .middleware([dashboardMiddleware])
   .validator(z.object({ days: z.union([z.literal(7), z.literal(30), z.literal(90)]).default(30) }).optional())
-  .handler(async ({ data }) => {
+  .handler(async ({ data, context }) => {
     const sql = await getSql();
-    const daysBack = (data?.days ?? 30) - 1;
+    return loadDashboard(sql,data?.days??30,context.scope==="owner");
+  });
+
+export async function loadDashboard(sql: Awaited<ReturnType<typeof getSql>>,daysWindow:7|30|90,includeMembers:boolean){
+    const daysBack=daysWindow-1;
     const since = await todayStart(sql);
     const kpiRows = await sql.query<Record<string, unknown>>(KPI_SQL, [since]);
     const k = kpiRows[0] ?? {};
@@ -80,7 +88,7 @@ export const adminDashboard = createServerFn({ method: "POST" })
     // Daily series for the selected window, bucketed in Turkish time.
     const dayExpr = `to_char((created_at at time zone '${IST}')::date, 'YYYY-MM-DD')`;
     const start = `(((now() at time zone '${IST}')::date - $1::int)::timestamp at time zone '${IST}')`;
-    const [days, l, u, m, r] = await Promise.all([
+    const [days, l, u, m, r, revenue] = await Promise.all([
       sql.query<{ day: string }>(
         `select to_char(d, 'YYYY-MM-DD') as day
          from generate_series((now() at time zone '${IST}')::date - $1::int, (now() at time zone '${IST}')::date, interval '1 day') d`,
@@ -90,15 +98,18 @@ export const adminDashboard = createServerFn({ method: "POST" })
       sql.query<{ day: string; n: number }>(`select ${dayExpr} as day, count(*) as n from profiles where created_at >= ${start} group by 1`, [daysBack]),
       sql.query<{ day: string; n: number }>(`select ${dayExpr} as day, count(*) as n from messages where created_at >= ${start} group by 1`, [daysBack]),
       sql.query<{ day: string; n: number }>(`select ${dayExpr} as day, count(*) as n from reports where created_at >= ${start} group by 1`, [daysBack]),
+      sql.query<{ day: string; n: number }>(`select to_char((resolved_at at time zone '${IST}')::date,'YYYY-MM-DD') as day, sum(price) as n from credit_orders where status='PAID' and resolved_at >= ${start} group by 1`, [daysBack]),
     ]);
     const toMap = (rows: Array<{ day: string; n: number }>) => new Map(rows.map((x) => [x.day, num(x.n)]));
     const [lm, um, mm, rm] = [toMap(l), toMap(u), toMap(m), toMap(r)];
+    const payments = toMap(revenue);
     const series = days.map(({ day }) => ({
       day,
       listings: lm.get(day) ?? 0,
       users: um.get(day) ?? 0,
       messages: mm.get(day) ?? 0,
       reports: rm.get(day) ?? 0,
+      revenue: payments.get(day) ?? 0,
     }));
 
     const [byRoot, byStatus, byCity, pending, recentUsers, recentAudit] = await Promise.all([
@@ -156,7 +167,7 @@ export const adminDashboard = createServerFn({ method: "POST" })
       byRoot: byRoot.map((x) => ({ id: x.id, name: x.name, active: num(x.active), total: num(x.total) })),
       byStatus: Object.fromEntries(byStatus.map((x) => [x.status, num(x.n)])) as Record<string, number>,
       byCity: byCity.map((x) => ({ city: x.city, n: num(x.n) })),
-      pending: pending.map((x) => ({
+      pending: !includeMembers ? [] : pending.map((x) => ({
         id: String(x.id),
         listing_no: num(x.listing_no),
         title: String(x.title),
@@ -168,7 +179,7 @@ export const adminDashboard = createServerFn({ method: "POST" })
         category_name: String(x.category_name),
         seller_name: String(x.seller_name),
       })),
-      recentUsers: recentUsers.map((x) => ({
+      recentUsers: !includeMembers ? [] : recentUsers.map((x) => ({
         user_id: String(x.user_id),
         display_name: String(x.display_name ?? ""),
         avatar_url: x.avatar_url ? String(x.avatar_url) : null,
@@ -176,13 +187,13 @@ export const adminDashboard = createServerFn({ method: "POST" })
         email: x.email ? String(x.email) : null,
         created_at: ts(x.created_at),
       })),
-      recentAudit: recentAudit.map(mapAudit),
+      recentAudit: !includeMembers ? [] : recentAudit.map(mapAudit),
     };
-  });
+}
 
 /** Sidebar badges; cheap enough to poll. */
 export const adminCounters = createServerFn({ method: "GET" })
-  .middleware([adminMiddleware])
+  .middleware([staffMiddleware])
   .handler(async () => {
     const sql = await getSql();
     const rows = await sql.query<Record<string, unknown>>(
@@ -266,3 +277,5 @@ export const adminGlobalSearch = createServerFn({ method: "POST" })
       stores: stores.map((x) => ({ id: String(x.id), name: String(x.name), slug: String(x.slug) })),
     };
   });
+
+export const adminAccess=createServerFn({method:"GET"}).middleware([staffMiddleware]).handler(async ({context})=>context.scope);

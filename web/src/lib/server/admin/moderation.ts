@@ -3,7 +3,7 @@ import { z } from "zod";
 import { getSql } from "@/lib/db";
 import { asJson, num } from "@/lib/utils";
 import { notifyMany } from "../helpers";
-import { adminMiddleware, auditMany, likeTerm, paged, paging, PageInput, strOrNull, ts, tsOrNull, Where } from "./common";
+import { moderationMiddleware, auditMany, likeTerm, paged, paging, PageInput, strOrNull, ts, tsOrNull, Where } from "./common";
 
 /* ───────────────────────────── Reports ───────────────────────────── */
 
@@ -18,7 +18,7 @@ const ReportFilter = z.object({
 });
 
 export const adminListReports = createServerFn({ method: "POST" })
-  .middleware([adminMiddleware])
+  .middleware([moderationMiddleware])
   .validator(ReportFilter)
   .handler(async ({ data }) => {
     const sql = await getSql();
@@ -166,7 +166,7 @@ export type AdminReportRow = Awaited<ReturnType<typeof adminListReports>>["rows"
  * step: take the listing down (rejected, owner notified) or suspend the reported member.
  */
 export const adminResolveReports = createServerFn({ method: "POST" })
-  .middleware([adminMiddleware])
+  .middleware([moderationMiddleware])
   .validator(
     z.object({
       ids: z.array(z.string().max(200)).min(1).max(200),
@@ -266,7 +266,7 @@ export const adminResolveReports = createServerFn({ method: "POST" })
 /* ───────────────────────────── Reviews ───────────────────────────── */
 
 export const adminListReviews = createServerFn({ method: "POST" })
-  .middleware([adminMiddleware])
+  .middleware([moderationMiddleware])
   .validator(
     z.object({
       q: z.string().trim().max(120).optional(),
@@ -329,7 +329,7 @@ export const adminListReviews = createServerFn({ method: "POST" })
   });
 
 export const adminDeleteReviews = createServerFn({ method: "POST" })
-  .middleware([adminMiddleware])
+  .middleware([moderationMiddleware])
   .validator(z.object({ ids: z.array(z.string().max(200)).min(1).max(200), reason: z.string().trim().max(300).optional() }))
   .handler(async ({ context, data }) => {
     const sql = await getSql();
