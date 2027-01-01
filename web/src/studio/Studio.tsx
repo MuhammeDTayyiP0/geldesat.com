@@ -1,188 +1,123 @@
-import { useState, useEffect, useRef, lazy, Suspense } from "react";
+import { createPortal } from "react-dom";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useState, useRef } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
-  ArrowUpRight,
-  ArrowRight,
-  ChartNoAxesCombined,
-  Columns3,
+  Bell,
   Search,
-  ShieldCheck,
-  Store,
-  PanelsTopLeft,
-  Cog,
-  RefreshCw,
-  X,
-  Command,
-  LayoutGrid,
-  House,
+  Moon,
+  Sun,
+  PanelLeft,
+  Menu,
+  ChevronDown,
   ChevronRight,
-  Radio,
+  ArrowUpRight,
+  Check,
+  TriangleAlert,
+  X,
+  RefreshCw,
+  ArrowRight,
+  CornerDownLeft,
+  PanelLeftOpen,
+  House,
 } from "lucide-react";
-import { AreaChart, Area, ResponsiveContainer, CartesianGrid, XAxis, Tooltip } from "recharts";
-import { permitted, scopeNames, type Scope, type Grant } from "@/lib/admin-access";
-import { adminDashboard } from "@/lib/server/admin/dashboard";
-import { labels, kinds, type Kind } from "@/lib/studio-schema";
-import { go, Session, State, fmt, date } from "./core";
+import { useCurrentUser } from "@/lib/auth/use-current-user";
+import { scopeNames, type Scope } from "@/lib/admin-access";
+import { adminCounters } from "@/lib/server/admin/dashboard";
+import { kinds, type Kind } from "@/lib/studio-schema";
+import { type Page, chapters, allowed, readPlace, pages, fold, rootKey, type Board } from "./core";
+import { Context, type Notice, useSpace } from "./session";
+import { Modal, Face, Empty } from "./widgets";
+import { Chapter } from "./Chapter";
+import { Home } from "./Home";
 import "./studio.css";
-const Editor = lazy(() => import("./Editor"));
-const Desk = lazy(() => import("./Desk"));
-const Tools = lazy(() => import("./Tools"));
-const groups = [
-  {
-    name: "Bugün",
-    Icon: House,
-    items: {
-      home: "Genel bakış",
-      insights: "Kitle ve aramalar",
-      audit: "İşlem geçmişi",
-      runs: "Uyarılar",
-    },
-  },
-  {
-    name: "İncele",
-    Icon: ShieldCheck,
-    items: {
-      pending: "Yayın bekleyenler",
-      risks: "Risk radarı",
-      reports: "Şikâyet dosyaları",
-      reviews: "Puan ve yorumlar",
-      trash: "Çöp kutusu",
-      risk: labels.risk,
-    },
-  },
-  {
-    name: "Üyeler",
-    Icon: Columns3,
-    items: {
-      users: "Üye dosyaları",
-      inbox: "Destek kutusu",
-      reply: labels.reply,
-      restriction: labels.restriction,
-      limit: labels.limit,
-      broadcast: "Bildirim gönder",
-      mail: labels.mail,
-    },
-  },
-  {
-    name: "Pazar",
-    Icon: Store,
-    items: {
-      listings: "Tüm ilanlar",
-      stores: "Mağazalar",
-      applications: "Başvurular",
-      orders: "Havaleler",
-      ledger: "Kredi hareketleri",
-      package: labels.package,
-      plan: labels.plan,
-      coupon: labels.coupon,
-      refund: labels.refund,
-    },
-  },
-  {
-    name: "Yayın",
-    Icon: PanelsTopLeft,
-    items: {
-      layout: labels.layout,
-      banner: labels.banner,
-      ad: labels.ad,
-      campaign: labels.campaign,
-      brand: labels.brand,
-      seo: labels.seo,
-      pages: "Metinler",
-      categories: "Kategoriler",
-      attributes: "İlan alanları",
-    },
-  },
-  {
-    name: "Kontrol",
-    Icon: Cog,
-    items: {
-      flags: "Özellik anahtarları",
-      site: "İletişim ve banka",
-      mobile: "Mobil uygulama",
-      ota: "Sürüm dağıtımı",
-      system: "Sistem durumu",
-      moderation: "İlan onayı",
-      policy: labels.policy,
-      word: labels.word,
-      automatic: labels.automatic,
-      maintenance: labels.maintenance,
-      backup: labels.backup,
-    },
-  },
+const Manager = lazy(() => import("./Desk")),
+  Composer = lazy(() => import("./Editor")),
+  Tools = lazy(() => import("./Tools"));
+type Counts = Awaited<ReturnType<typeof adminCounters>>;
+const work = (c?: Counts): [Page, number][] => [
+  ["pending", c?.pending ?? 0],
+  ["reports", c?.reports ?? 0],
+  ["orders", c?.orders ?? 0],
+  ["applications", c?.storeApplications ?? 0],
 ];
-const rights: Record<string, Grant> = {
-  insights: "dashboard",
-  pending: "moderation",
-  risks: "moderation",
-  reports: "moderation",
-  reviews: "moderation",
-  trash: "moderation",
-  listings: "moderation",
-  users: "userRead",
-  inbox: "support",
-  orders: "finance",
-  ledger: "finance",
-  categories: "catalog",
-  attributes: "catalog",
-  pages: "catalog",
-  ota: "technical",
-  system: "technical",
-};
-const tools = [
-  "insights",
-  "runs",
-  "broadcast",
-  "flags",
-  "site",
-  "mobile",
-  "ota",
-  "system",
-  "moderation",
-];
-const route = () => (typeof location === "undefined" ? "" : location.hash);
-export function Studio({ scope, exit }: { scope: Scope; exit: () => void }) {
-  const [hash, set] = useState(route),
-    [q, search] = useState(""),
-    [group, chooseGroup] = useState(""),
-    [note, flash] = useState("");
-  const dialog = useRef<HTMLDialogElement>(null),
-    input = useRef<HTMLInputElement>(null);
-  const client = useQueryClient();
-  const apps = groups.flatMap((g, i) =>
-    Object.entries(g.items)
-      .filter(([id]) => id === "home" || permitted(scope, rights[id] ?? "owner"))
-      .map(([id, name]) => ({ id, name, group: g.name, i, Icon: g.Icon })),
+function Brand() {
+  return (
+    <svg width="36" height="36" viewBox="0 0 40 40" aria-hidden="true">
+      <path fill="#8b6af9" d="M1 15Q1 10 6 8L23 1Q27 0 28 4L31 12L1 25Z" />
+      <path fill="#6441ea" d="M2 19Q2 14 7 14H33Q38 14 38 19V33Q38 38 33 38H8Q2 38 2 32Z" />
+      <path fill="#fff" d="M24 21a6.6 6.6 0 1 0 2.5 7H20v-4h11v2a11 11 0 1 1-4-8Z" />
+      <circle cx="33" cy="9" r="5" fill="#ff9764" />
+    </svg>
   );
-  const [, raw, query] = hash.split("/");
-  const app = apps.find((a) => a.id === raw) ?? apps[0];
-  const { id } = app;
-  let term = "";
+}
+function stored(key: string) {
   try {
-    term = decodeURIComponent(query || "");
+    return localStorage.getItem(key);
   } catch {
-    term = "";
+    return null;
   }
-  function open() {
-    chooseGroup("");
-    search("");
-    if (!dialog.current?.open) dialog.current?.showModal();
-    input.current?.focus();
+}
+function remember(key: string, value: string) {
+  try {
+    localStorage.setItem(key, value);
+  } catch {
+    /* optional */
   }
-  function leave() {
-    dialog.current?.close();
-    search("");
-  }
+}
+export function Studio({ scope, exit }: { scope: Scope; exit: () => void }) {
+  const user = useCurrentUser(),
+    cache = useQueryClient();
+  const name = user?.displayName || user?.primaryEmail?.split("@")[0] || "Yönetici";
+  const links = useMemo(() => chapters(scope), [scope]);
+  const [hash, setHash] = useState(() => location.hash),
+    [night, dark] = useState(() =>
+      stored("gsv-color")
+        ? stored("gsv-color") === "night"
+        : document.documentElement.dataset.theme === "dark",
+    ),
+    [compact, shrink] = useState(() => stored("gsv-rail") === "mini");
+  const { page, term } = readPlace(scope, hash);
+  const current = links.find((g) => g.items.includes(page))!;
+  const [expanded, expand] = useState(current.title),
+    [drawer, show] = useState<"nav" | "search" | "news" | null>(null);
+  const [message, notify] = useState<Notice | null>(null),
+    [prompt, ask] = useState<{ q: string; resolve: (accept: boolean) => void } | null>(null);
+  const confirm = useCallback(
+    (q: string) => new Promise<boolean>((resolve) => ask({ q, resolve })),
+    [],
+  );
+  const top = useRef<HTMLElement>(null);
+  const counters = useQuery({
+    queryKey: [rootKey, "counts", scope],
+    queryFn: () => adminCounters(),
+    refetchInterval: 60000,
+  });
+  const todo = work(counters.data).filter(([id]) => allowed(scope, id));
+  const total = todo.reduce((n, [, k]) => n + k, 0);
+  const open = useCallback(
+    (id: Page, query = "") => {
+      if (!allowed(scope, id)) return;
+      show(null);
+      const h = "#v2/" + id + (query ? "/" + encodeURIComponent(query) : "");
+      if (location.hash !== h) location.hash = h;
+      setHash(h);
+    },
+    [scope],
+  );
   useEffect(() => {
     const change = () => {
-      set(route());
-      window.scrollTo(0, 0);
-      leave();
+      setHash(location.hash);
+      show(null);
     };
     const key = (e: KeyboardEvent) => {
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
+      if (
+        !prompt &&
+        !document.querySelector(".gsv dialog[open]") &&
+        (e.metaKey || e.ctrlKey) &&
+        e.key.toLowerCase() === "k"
+      ) {
         e.preventDefault();
-        open();
+        show("search");
       }
     };
     window.addEventListener("hashchange", change);
@@ -191,58 +126,161 @@ export function Studio({ scope, exit }: { scope: Scope; exit: () => void }) {
       window.removeEventListener("hashchange", change);
       window.removeEventListener("keydown", key);
     };
-  }, []);
+  }, [prompt]);
   useEffect(() => {
-    if (note) {
-      const t = setTimeout(() => flash(""), 4200);
-      return () => clearTimeout(t);
-    }
-  }, [note]);
-  const results = apps.filter(
-    (a) =>
-      (!group || group === a.group) &&
-      (a.name + " " + a.group).toLocaleLowerCase("tr").includes(q.toLocaleLowerCase("tr")),
-  );
-  const shortcuts = apps.filter(
-    (a) =>
-      a.id !== "home" &&
-      [
-        "pending",
-        "users",
-        "orders",
-        "inbox",
-        "listings",
-        "flags",
-        "risks",
-        "system",
-        "ota",
-        "pages",
-        "categories",
-        "attributes",
-        "insights",
-        "ledger",
-      ].includes(a.id),
+    expand(current.title);
+    window.scrollTo(0, 0);
+    top.current?.focus({ preventScroll: true });
+    document
+      .querySelector(".gsv .sky-rail [aria-current=page]")
+      ?.scrollIntoView({ block: "nearest" });
+  }, [current.title, hash]);
+  useEffect(() => {
+    if (!message) return;
+    const t = setTimeout(() => notify(null), message.bad ? 7000 : 3400);
+    return () => clearTimeout(t);
+  }, [message]);
+  function answer(ok: boolean) {
+    prompt?.resolve(ok);
+    ask(null);
+  }
+  function toggleRail() {
+    remember("gsv-rail", compact ? "full" : "mini");
+    shrink(!compact);
+  }
+  const nav = (
+    <nav aria-label="Yönetim bölümleri">
+      {links.map((group, i) => {
+        const { items, title, icon: Icon, heading } = group,
+          active = group === current,
+          many = items.length > 1;
+        const count = todo.filter(([id]) => items.includes(id)).reduce((n, [, v]) => n + v, 0);
+        return (
+          <div key={title} className={heading ? "sky-nav-group" : ""}>
+            {heading && <span className="sky-divider">{heading}</span>}
+            <button
+              className={"sky-nav-item" + (active ? " active" : "")}
+              aria-label={many ? title : pages[items[0]]}
+              title={many ? title : pages[items[0]]}
+              aria-expanded={many ? expanded === title : undefined}
+              aria-current={active && !many ? "page" : undefined}
+              onClick={() => {
+                if (!many) return open(items[0]);
+                if (compact && !drawer) {
+                  toggleRail();
+                  expand(title);
+                } else expand(expanded === title ? "" : title);
+              }}
+            >
+              <Icon />
+              <span>{many ? title : pages[items[0]]}</span>
+              {count > 0 && <em>{count}</em>}
+              {many && <ChevronDown />}
+            </button>
+            {many && expanded === title && (
+              <div className="sky-nav-child">
+                {items.map((id) => (
+                  <button
+                    key={id}
+                    aria-current={id === page ? "page" : undefined}
+                    onClick={() => open(id)}
+                  >
+                    {pages[id]}
+                  </button>
+                ))}
+              </div>
+            )}
+            {i === links.length - 1 && (
+              <a
+                className="sky-nav-item sky-visit"
+                href="/"
+                title="Siteyi aç"
+                target="_blank"
+                rel="noreferrer"
+              >
+                <ArrowUpRight />
+                <span>Siteyi aç</span>
+              </a>
+            )}
+          </div>
+        );
+      })}
+    </nav>
   );
   return (
-    <Session.Provider value={{ scope, flash }}>
-      <div className="gs-studio">
-        <header>
-          <div className="st-wrap st-bar">
-            <button className="st-logo" onClick={() => go("home")}>
-              <span className="st-symbol">
-                <Command />
-              </span>
-              GeldeSat <em>Studio</em>
+    <Context.Provider value={{ scope, open, confirm, notify, night }}>
+      <div className={"gsv" + (compact ? " mini" : "")} data-sky={night ? "night" : "light"}>
+        <aside className="sky-rail">
+          <button
+            className="sky-brand"
+            aria-label="GeldeSat ana ekranı"
+            onClick={() => open("home")}
+          >
+            <Brand />
+            <span>GeldeSat</span>
+          </button>
+          {nav}
+          <div className="sky-profile">
+            <Face name={name} src={user?.profileImageUrl} />
+            <div>
+              <strong>{name}</strong>
+              <small>{scopeNames[scope]}</small>
+            </div>
+          </div>
+        </aside>
+        <div className="sky-main">
+          <header className="sky-bar">
+            <button
+              className="sky-icon sky-desktop"
+              title={compact ? "Menüyü genişlet" : "Menüyü daralt"}
+              onClick={toggleRail}
+            >
+              {compact ? <PanelLeftOpen /> : <PanelLeft />}
             </button>
-            <button onClick={open} className="st-find" aria-label="İşlem ara">
-              <Search size={17} />
-              <span>Bir işlem bul</span>
+            <button className="sky-icon sky-mobile" aria-label="Menü" onClick={() => show("nav")}>
+              <Menu />
+            </button>
+            <div className="sky-crumb">
+              <button onClick={() => open("home")} aria-label="Başlangıç">
+                <House />
+              </button>
+              <ChevronRight />
+              {pages[page]}
+            </div>
+            <button className="sky-finder" aria-label="Panelde ara" onClick={() => show("search")}>
+              <Search />
+              <span>Panelde ara</span>
               <kbd>Ctrl K</kbd>
             </button>
-            <button className="st-apps" onClick={open}>
-              <LayoutGrid size={17} /> Tüm araçlar
+            <button
+              className="sky-icon sky-refresh"
+              title="Verileri yenile"
+              onClick={async () => {
+                await cache.invalidateQueries({ queryKey: [rootKey] });
+                notify({ text: "Veriler yeniden istendi." });
+              }}
+            >
+              <RefreshCw className={counters.isFetching ? "sky-spin" : ""} />
             </button>
-            <div className="st-switch">
+            <button
+              className="sky-icon"
+              aria-label={night ? "Açık tema" : "Koyu tema"}
+              onClick={() => {
+                dark(!night);
+                remember("gsv-color", night ? "light" : "night");
+              }}
+            >
+              {night ? <Sun /> : <Moon />}
+            </button>
+            <button
+              className="sky-icon sky-bell"
+              aria-label={"Bekleyen işler, " + total}
+              onClick={() => show("news")}
+            >
+              <Bell />
+              {total > 0 && <i />}
+            </button>
+            <div className="sky-version" role="group" aria-label="Panel sürümü">
               <button
                 onClick={() => {
                   history.replaceState(history.state, "", location.pathname + location.search);
@@ -251,313 +289,165 @@ export function Studio({ scope, exit }: { scope: Scope; exit: () => void }) {
               >
                 V1
               </button>
-              <b>V2</b>
+              <span>V2</span>
             </div>
-          </div>
-        </header>
-        <div className="st-wrap">
-          <nav>
-            <button
-              onClick={() => go("home")}
-              aria-current={id === "home" ? "page" : undefined}
-              aria-label="Başlangıç"
+          </header>
+          <main className="sky-content" ref={top} tabIndex={-1}>
+            {page !== "home" && <Chapter section={current} page={page} />}
+            <Suspense
+              key={hash}
+              fallback={
+                <div className="sky-loading" role="status">
+                  Ekran hazırlanıyor…
+                </div>
+              }
             >
-              <House size={17} />
-            </button>
-            {groups.map(
-              (g, i) =>
-                i > 0 &&
-                apps.some((a) => a.i === i) && (
-                  <button
-                    key={g.name}
-                    aria-current={app.i === i ? "page" : undefined}
-                    onClick={() => {
-                      open();
-                      chooseGroup(g.name);
-                    }}
-                  >
-                    {g.name}
-                  </button>
-                ),
-            )}
-            <small>{scopeNames[scope]}</small>
-          </nav>
-          <div className="st-head">
-            <div>
-              <small className="st-cap">
-                {id === "home"
-                  ? new Date().toLocaleDateString("tr-TR", {
-                      weekday: "long",
-                      day: "numeric",
-                      month: "long",
-                    })
-                  : "Studio   /   " + app.group}
-              </small>
-              <h1>
-                {app.name}
-                <span>.</span>
-              </h1>
-            </div>
-            <button onClick={() => client.invalidateQueries({ queryKey: ["studio"] })}>
-              <RefreshCw size={15} /> Yenile
-            </button>
-          </div>
-          <Suspense fallback={<p role="status">Yükleniyor…</p>} key={id + term}>
-            {id === "home" ? (
-              <>
-                {permitted(scope, "dashboard") && <Overview owner={scope === "owner"} />}
-                <div className="st-line">
-                  <h2>Hızlı erişim</h2>
-                  <button onClick={open}>
-                    Tüm araçlar <ArrowRight size={16} />
-                  </button>
-                </div>
-                <div className="st-short">
-                  {shortcuts.slice(0, 6).map(({ id, name, Icon, group }) => (
-                    <button key={id} onClick={() => go(id)}>
-                      <Icon />
-                      <small>{group}</small>
-                      <strong>{name}</strong>
-                      <ArrowUpRight size={16} />
-                    </button>
-                  ))}
-                </div>
-              </>
-            ) : kinds.includes(id as Kind) ? (
-              <Editor kind={id as Kind} term={term} />
-            ) : tools.includes(id) ? (
-              <Tools id={id} />
-            ) : (
-              <Desk id={id} term={term} />
-            )}
-          </Suspense>
+              {page === "home" ? (
+                <Home name={name} counts={todo} groups={links} />
+              ) : kinds.includes(page as Kind) ? (
+                <Composer kind={page as Kind} term={term} />
+              ) : [
+                  "insights",
+                  "broadcast",
+                  "site",
+                  "mobile",
+                  "ota",
+                  "moderation",
+                  "system",
+                  "flags",
+                  "runs",
+                ].includes(page) ? (
+                <Tools page={page} />
+              ) : (
+                <Manager page={page as Board} term={term} />
+              )}
+            </Suspense>
+          </main>
         </div>
-        <dialog ref={dialog} aria-label="Araçlar">
-          <div className="st-line">
-            <Search />
-            <input
-              ref={input}
-              type="search"
-              placeholder="İşlem, üye veya ilan ara…"
-              value={q}
-              onChange={(e) => search(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === "Enter" && results[0]) {
-                  go(results[0].id);
-                  leave();
-                }
-              }}
-            />
-            <button onClick={leave} aria-label="Kapat">
-              <X />
-            </button>
-          </div>
-          <div className="st-row st-categories">
-            {["", ...new Set(apps.map((a) => a.group))].map((s) => (
-              <button key={s} aria-pressed={s === group} onClick={() => chooseGroup(s)}>
-                {s || "Tümü"}
-              </button>
-            ))}
-          </div>
-          {q && (
-            <div className="st-row">
-              {apps
-                .filter((a) => ["users", "listings", "stores"].includes(a.id))
-                .map((a) => (
-                  <button
-                    key={a.id}
-                    onClick={() => {
-                      go(a.id, q);
-                      leave();
-                    }}
-                  >
-                    {a.name} içinde ara
-                  </button>
-                ))}
-            </div>
-          )}
-          <div className={"st-map" + (group ? " st-focused" : "")}>
-            {groups.map(
-              ({ name, Icon }) =>
-                results.some((a) => a.group === name) && (
-                  <section key={name}>
-                    <h3>
-                      <Icon size={17} />
-                      {name}
-                    </h3>
-                    {results
-                      .filter((a) => a.group === name)
-                      .map((a) => (
-                        <button
-                          key={a.id}
-                          onClick={() => {
-                            go(a.id);
-                            leave();
-                          }}
-                        >
-                          {a.name}
-                          <ChevronRight size={14} />
-                        </button>
-                      ))}
-                  </section>
-                ),
-            )}
-          </div>
-          {!results.length && <p>Eşleşen araç yok.</p>}
-        </dialog>
-        {note && (
-          <div role="status" className="st-note">
-            {note}
-          </div>
+        {drawer === "nav" && (
+          <Modal name="GeldeSat" side close={() => show(null)}>
+            {nav}
+          </Modal>
         )}
+        {drawer === "search" && <Find close={() => show(null)} />}
+        {drawer === "news" && (
+          <Modal name="Bekleyen işler" side close={() => show(null)}>
+            <div className="sky-pad">
+              {counters.error ? (
+                <button className="sky-btn" onClick={() => counters.refetch()}>
+                  Tekrar dene
+                </button>
+              ) : !total ? (
+                <Empty>Bekleyen iş yok.</Empty>
+              ) : (
+                todo
+                  .filter(([, n]) => n)
+                  .map(([id, n]) => (
+                    <button className="sky-jump" key={id} onClick={() => open(id)}>
+                      {pages[id]}
+                      <b>{n}</b>
+                      <ArrowRight />
+                    </button>
+                  ))
+              )}
+            </div>
+          </Modal>
+        )}
+        {prompt && (
+          <Modal name="İşlemi onayla" compact close={() => answer(false)}>
+            <div className="sky-pad">
+              <p>{prompt.q}</p>
+              <div className="sky-actions">
+                <button className="sky-btn" onClick={() => answer(false)}>
+                  Vazgeç
+                </button>
+                <button className="sky-btn fill" onClick={() => answer(true)}>
+                  Onayla
+                </button>
+              </div>
+            </div>
+          </Modal>
+        )}
+        {message &&
+          createPortal(
+            <div className="sky-toast" role={message.bad ? "alert" : "status"}>
+              {message.bad ? <TriangleAlert /> : <Check />}
+              {message.text}
+              <button onClick={() => notify(null)} aria-label="Kapat">
+                <X />
+              </button>
+            </div>,
+            (message.bad && document.querySelector(".gsv dialog[open]")) ||
+              top.current ||
+              document.body,
+          )}
       </div>
-    </Session.Provider>
+    </Context.Provider>
   );
 }
-const metrics = {
-  listings: "İlan",
-  users: "Üye",
-  messages: "Mesaj",
-  reports: "Şikâyet",
-  revenue: "Gelir (₺)",
-};
-function Overview({ owner }: { owner: boolean }) {
-  const [days, period] = useState<7 | 30 | 90>(30),
-    [key, metric] = useState<keyof typeof metrics>("listings");
-  const query = useQuery({
-    queryKey: ["studio", "dashboard", days],
-    queryFn: () => adminDashboard({ data: { days } }),
-    refetchInterval: 60000,
-  });
-  if (!query.data) return <State query={query} />;
-  const { kpi: k, series, byCity, recentAudit } = query.data;
-  const queue = [
-    ["pending", "Yayın sırası", k.listings_pending],
-    ["reports", "Açık şikâyet", k.reports_open],
-    ["orders", "Havale onayı", k.orders_pending],
-    ["applications", "Mağaza başvurusu", k.applications_pending],
-  ] as const;
+function Find({ close }: { close: () => void }) {
+  const { open, scope } = useSpace();
+  const [term, search] = useState(""),
+    [pos, select] = useState(0);
+  const ref = useRef<HTMLInputElement>(null),
+    box = useRef<HTMLDivElement>(null);
+  const q = term.trim();
+  const results = chapters(scope).flatMap((g) =>
+    g.items.map((id) => ({ id, icon: g.icon, copy: pages[id], from: g.title, query: "" })),
+  );
+  const hits = [
+    ...results
+      .filter((a) => q && ["listings", "users", "stores"].includes(a.id))
+      .map((a) => ({ ...a, query: q, copy: a.copy + " içinde “" + q + "”" })),
+    ...results.filter((a) => fold(a.copy + " " + a.from).includes(fold(q))),
+  ];
+  useEffect(() => {
+    ref.current?.focus();
+  }, []);
+  useEffect(() => {
+    box.current?.querySelector("[aria-selected=true]")?.scrollIntoView({ block: "nearest" });
+  }, [pos]);
   return (
-    <>
-      <div className="st-stats">
-        {[
-          ["Yayındaki ilan", k.listings_live],
-          ["Toplam üye", k.users_total],
-          ["Bugün yeni ilan", k.listings_today],
-          ["Son 5 dk. aktif", k.seen_recently],
-        ].map(([s, n]) => (
-          <div key={s}>
-            <small>{s}</small>
-            <strong>{fmt(+n)}</strong>
-          </div>
+    <Modal name="Panelde ara" close={close}>
+      <div className="sky-search-field">
+        <Search />
+        <input
+          ref={ref}
+          type="search"
+          placeholder="İşlem, ilan numarası veya üye adı"
+          aria-label="Ara"
+          maxLength={100}
+          value={term}
+          onChange={(e) => {
+            search(e.target.value);
+            select(0);
+          }}
+          onKeyDown={(e) => {
+            if (!hits.length) return;
+            if (e.key === "Enter") open(hits[pos].id, hits[pos].query);
+            if (e.key === "ArrowUp" || e.key === "ArrowDown") {
+              e.preventDefault();
+              select((pos + (e.key === "ArrowUp" ? -1 : 1) + hits.length) % hits.length);
+            }
+          }}
+        />
+      </div>
+      <div ref={box} className="sky-hits" role="listbox">
+        {hits.map(({ id, copy, icon: Icon, from, query }, i) => (
+          <button
+            role="option"
+            key={id + query}
+            aria-selected={i === pos}
+            onClick={() => open(id, query)}
+          >
+            <Icon />
+            <span>{copy}</span>
+            <small>{from}</small>
+            {i === pos && <CornerDownLeft />}
+          </button>
         ))}
+        {!hits.length && <Empty>Aramanızla eşleşen işlem yok.</Empty>}
       </div>
-      <div className="st-board">
-        <section className="st-chart">
-          <div className="st-line">
-            <h2>
-              <ChartNoAxesCombined size={20} /> Hareket
-            </h2>
-            <div className="st-row">
-              {([7, 30, 90] as const).map((d) => (
-                <button key={d} aria-pressed={days === d} onClick={() => period(d)}>
-                  {d}g
-                </button>
-              ))}
-            </div>
-          </div>
-          <div className="st-line">
-            <b>{fmt(series.reduce((n, r) => n + r[key], 0))}</b>
-            <select
-              aria-label="Ölçüm"
-              value={key}
-              onChange={(e) => metric(e.target.value as typeof key)}
-            >
-              {Object.entries(metrics).map(([k, v]) => (
-                <option key={k} value={k}>
-                  {v}
-                </option>
-              ))}
-            </select>
-          </div>
-          <div style={{ height: 190 }}>
-            <ResponsiveContainer>
-              <AreaChart data={series} margin={{ top: 10, right: 16, left: 16, bottom: 0 }}>
-                <defs>
-                  <linearGradient id="st-fill" x1="0" y1="0" x2="0" y2="1">
-                    <stop stopColor="#bff485" stopOpacity={0.5} />
-                    <stop offset="1" stopColor="#bff485" stopOpacity={0} />
-                  </linearGradient>
-                </defs>
-                <CartesianGrid vertical={false} stroke="#344d49" strokeDasharray="4 6" />
-                <XAxis
-                  dataKey="day"
-                  tickFormatter={(s) => s.slice(5).split("-").reverse().join(".")}
-                  tick={{ fill: "#c4d6d4", fontSize: 11 }}
-                  tickLine={false}
-                  axisLine={false}
-                  minTickGap={24}
-                />
-                <Tooltip
-                  contentStyle={{ background: "#112724", border: "none", borderRadius: 10 }}
-                />
-                <Area
-                  type="monotone"
-                  name={metrics[key]}
-                  dataKey={key}
-                  stroke="#c3f89d"
-                  strokeWidth={3}
-                  fill="url(#st-fill)"
-                  isAnimationActive={false}
-                />
-              </AreaChart>
-            </ResponsiveContainer>
-          </div>
-        </section>
-        <section className="st-box">
-          <h2>
-            <Radio size={19} /> Bekleyen işler
-          </h2>
-          {queue.map(([id, label, n], i) => (
-            <button className="st-task" disabled={!owner} key={id} onClick={() => go(id)}>
-              <small>0{i + 1}</small>
-              {label}
-              <b>{fmt(n)}</b>
-              {owner && <ArrowUpRight size={17} />}
-            </button>
-          ))}
-        </section>
-      </div>
-      <div className="st-board">
-        {owner && (
-          <section className="st-box">
-            <div className="st-line">
-              <h2>Son işlemler</h2>
-              <button onClick={() => go("audit")}>Geçmiş ↗</button>
-            </div>
-            {recentAudit.slice(0, 4).map((r) => (
-              <div className="st-log" key={r.id}>
-                <span>{r.summary}</span>
-                <small>
-                  {r.admin_name} · {date(r.created_at)}
-                </small>
-              </div>
-            ))}
-            {!recentAudit.length && <p>Henüz işlem yok.</p>}
-          </section>
-        )}
-        <section className="st-box">
-          <h2>Şehirlere göre ilanlar</h2>
-          {byCity.slice(0, 5).map((r) => (
-            <div key={r.city} className="st-city">
-              {r.city}
-              <meter value={r.n} max={byCity[0].n || 1} />
-              {fmt(r.n)}
-            </div>
-          ))}
-          {!byCity.length && <p>Şehir verisi yok.</p>}
-        </section>
-      </div>
-    </>
+    </Modal>
   );
 }

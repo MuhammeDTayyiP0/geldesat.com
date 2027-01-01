@@ -1,449 +1,530 @@
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { GripVertical, ArrowDown, ArrowUp, Plus } from "lucide-react";
-import { records, storeRecord, sendTest, backupInfo, takeBackup } from "@/lib/server/studio";
 import {
-  type Fields,
+  Plus,
+  ArrowUp,
+  ArrowDown,
+  GripVertical,
+  History,
+  ArrowUpRight,
+  DatabaseBackup,
+  Eye,
+  Search,
+  Save,
+} from "lucide-react";
+import {
   type Kind,
+  type Fields,
   type StudioRecord,
-  single,
   sections,
+  single,
   labels,
+  validateRecord,
   safeUrl,
+  current,
 } from "@/lib/studio-schema";
+import { records, storeRecord, sendTest, backupInfo, takeBackup } from "@/lib/server/studio";
 import { useFlag } from "@/lib/use-flag";
-import { Split, State, useAction, date, go } from "./core";
-
-const time = { start: "Başlangıç", end: "Son gün" },
-  promo = { image: "Görsel adresi", body: "Metin", url: "Hedef adres", priority: "Sıra", ...time };
-const schema: Record<Kind, Fields> = {
-  banner: promo,
-  ad: promo,
-  campaign: { ...promo, mode: "Sunum" },
-  package: {
-    price: "Fiyat (₺)",
-    credits: "Kredi",
-    days: "Süre (gün)",
-    type: "Tür",
-    category: "Kategori kimliği (isteğe bağlı)",
-    ...time,
-  },
-  coupon: {
-    percent: "İndirim (%)",
-    city: "Üye şehri (isteğe bağlı)",
-    audience: "Kapsam",
-    referrer: "Davet eden üye kimliği",
-    reward: "Ödeme sonrası davet kredisi",
-    ...time,
-  },
-  plan: {
-    tier: "Mağaza seviyesi",
-    monthly: "Aylık (₺)",
-    annual: "Yıllık (₺)",
-    body: "Avantajlar",
-    url: "Başvuru bağlantısı",
-    ...time,
-  },
-  restriction: { user: "Üye kimliği", type: "Kısıtlanan işlem", reason: "Gerekçe", ...time },
-  limit: { user: "Üye kimliği", max: "Aktif ilan sayısı", ...time },
-  word: { category: "Kategori kimliği (boşsa tümü)", ...time },
-  reply: { body: "Yanıt metni" },
-  mail: { body: "E-posta içeriği" },
-  automatic: { type: "İzlenecek kuyruk", threshold: "En az kayıt sayısı" },
-  refund: { order: "Sipariş kimliği", amount: "Tutar (₺)", status: "Durum", reason: "Açıklama" },
-  backup: { status: "Sonuç", body: "Konum ve doğrulama notu" },
-  brand: {
-    logo: "Logo adresi",
-    favicon: "Sekme simgesi",
-    color: "Marka rengi",
-    social: "Sosyal medya",
-    whatsapp: "WhatsApp bağlantısı",
-  },
-  policy: {
-    max: "Aktif ilan",
-    daily: "Günlük ilan",
-    days: "Yayın süresi (gün)",
-    photos: "İlan başına fotoğraf (1–10)",
-  },
-  maintenance: {
-    web: "Web",
-    ios: "iOS",
-    android: "Android",
-    body: "Ziyaretçiye gösterilecek metin",
-    ...time,
-  },
-  layout: { featured: "Öncelikli kategori kimlikleri (virgülle)" },
-  risk: {
-    reports: "Açık şikâyet",
-    daily: "24 saatte ilan",
-    price: "Kategori ortalamasının yüzdesi",
-  },
-  seo: { body: "Açıklama", share: "Paylaşım görseli" },
+import { rootKey, date, fold } from "./core";
+import { useSpace, useTask } from "./session";
+import { Tag, Empty, Wait } from "./widgets";
+import { Details } from "./forms";
+type Version = StudioRecord & { history: StudioRecord[] };
+type Spec = [string, string, (string | string[])?];
+const dates: Spec[] = [
+  ["start", "Başlangıç", "date"],
+  ["end", "Bitiş", "date"],
+];
+const body: Spec = ["body", "Metin", "area"],
+  url: Spec = ["url", "Hedef adres"],
+  user: Spec = ["user", "Üye kodu"],
+  category: Spec = ["category", "Kategori kodu"],
+  max: Spec = ["max", "İlan kotası", "number"],
+  daily: Spec = ["daily", "Günlük ilan sayısı", "number"];
+const cover: Spec[] = [
+  ["image", "Görsel adresi"],
+  body,
+  url,
+  ["priority", "Öncelik", "number"],
+  ...dates,
+];
+const groups: Record<Kind, Spec[]> = {
+  banner: cover,
+  ad: cover,
+  campaign: [["mode", "Gösterim", ["Şerit", "Açılır pencere"]], ...cover],
+  package: [
+    ["type", "Paket türü", ["VITRIN", "ACIL"]],
+    ["price", "Fiyat (₺)", "number"],
+    ["credits", "Kredi", "number"],
+    ["days", "Gün", "number"],
+    category,
+    ...dates,
+  ],
+  coupon: [
+    ["percent", "İndirim (%)", "number"],
+    ["city", "Şehir"],
+    ["audience", "Hedef kitle", ["Herkes", "İlk sipariş"]],
+    ["referrer", "Davet eden üye kodu"],
+    ["reward", "Davet ödülü", "number"],
+    ...dates,
+  ],
+  plan: [
+    ["tier", "Plan", ["PRO", "PREMIUM"]],
+    ["monthly", "Aylık ücret (₺)", "number"],
+    ["annual", "Yıllık ücret (₺)", "number"],
+    body,
+    url,
+    ...dates,
+  ],
+  restriction: [
+    user,
+    ["type", "Kısıtlama", ["İlan", "Mesaj", "İkisi"]],
+    ["reason", "Gerekçe", "area"],
+    ...dates,
+  ],
+  limit: [user, max, ...dates],
+  word: [category, ...dates],
+  reply: [body],
+  mail: [body],
+  automatic: [
+    ["type", "Takip edilecek konu", ["İlan", "Şikâyet", "Havale", "Destek", "Süresi dolacak ilan"]],
+    ["threshold", "Uyarı eşiği", "number"],
+  ],
+  refund: [
+    ["order", "Sipariş kodu"],
+    ["amount", "Tutar (₺)", "number"],
+    ["status", "Durum", ["Bekliyor", "Onaylandı", "Ödendi", "Reddedildi"]],
+    ["reason", "Gerekçe", "area"],
+  ],
+  backup: [["status", "Durum", ["Oluşturuldu", "Doğrulandı", "Bekliyor", "Başarısız"]], body],
+  brand: [
+    ["logo", "Logo adresi"],
+    ["favicon", "Sekme simgesi adresi"],
+    ["color", "Marka rengi", "color"],
+    ["social", "Sosyal medya adresi"],
+    ["whatsapp", "WhatsApp bağlantısı"],
+  ],
+  policy: [
+    max,
+    daily,
+    ["days", "Yayın süresi (gün)", "number"],
+    ["photos", "Fotoğraf sınırı", "number"],
+  ],
+  maintenance: [
+    ["web", "Web", ["Kapalı", "Açık"]],
+    ["ios", "iOS", ["Kapalı", "Açık"]],
+    ["android", "Android", ["Kapalı", "Açık"]],
+    body,
+    ...dates,
+  ],
+  layout: [["featured", "Öne çıkan kategori kodları (virgülle ayırın)"]],
+  risk: [
+    ["reports", "Şikâyet sayısı", "number"],
+    daily,
+    ["price", "Ortalama fiyatın yüzdesi", "number"],
+  ],
+  seo: [body, ["share", "Paylaşım görseli adresi"]],
 };
-const hints: Partial<Record<Kind, string>> = {
-  backup: "Özel sunucu diskine PostgreSQL arşivi alır. Harici medya dosyaları dahil değildir.",
-  refund: "İade kaydı banka transferi yapmaz. Kredi veya abonelik düzeltmesini ayrıca yapın.",
-  automatic:
-    "Eşik aşıldığında günlük bir uyarı oluşturur. Zamanlanmış bakımda veya Uyarılar ekranında çalışır.",
-  mail: "Metni saklayın ve kendi hesabınızda test edin. Otomatik e-postalar değişmez.",
-  maintenance:
-    "Web için studio_site, mobil için studio_bakim açık olmalı. Yönetim ve API erişimi sürer.",
-  word: "Başlığa engellenecek ifade, bağlantı veya numarayı yazın. Metin içinde aranır.",
-  package:
-    "Havale onaylandığında paketteki kredi yüklenir. Bir ilanda kullanıldığında aynı miktar düşer.",
-  coupon: "Kod büyük Latin harfleri, rakam, _ ve - içerebilir. Üye başına bir defa kullanılır.",
-  plan: "Temel mağazalar aylık veya yıllık havale siparişi verebilir. Onayla başlayan süre bakım görevinde sona erer.",
-  layout: "Bölümleri sürükleyin veya oklarla taşıyın. İçerik olmayan bölümler görünmez.",
-  risk: "Eşleşmeler risk radarında görünür. Puan otomatik karar vermez.",
-  seo: "Web ana sayfasının sekme başlığı ve paylaşım bilgileri.",
+const descriptions: Partial<Record<Kind, string>> = {
+  refund: "Bu kayıt para transferi yapmaz. Banka işlemini ayrıca doğrulayın.",
+  mail: "Test mesajı kendi e-posta adresinize gider.",
+  maintenance: "Açık seçilen platformlarda bakım ekranı gösterilir.",
+  layout: "Bölümleri sürükleyin veya oklarla taşıyın.",
+  word: "Başlık alanına filtrelemek istediğiniz ifadeyi girin.",
+  backup: "Elle girilen kayıt yedek dosyası oluşturmaz.",
 };
-function choices(kind: Kind, k: string) {
-  if (["web", "ios", "android"].includes(k)) return ["Kapalı", "Açık"];
-  if (k === "tier") return ["PRO", "PREMIUM"];
-  if (k === "type")
-    return kind === "automatic"
-      ? ["İlan", "Şikâyet", "Havale", "Destek", "Süresi dolacak ilan"]
-      : kind === "restriction"
-        ? ["İlan", "Mesaj", "İkisi"]
-        : ["VITRIN", "ACIL"];
-  if (k === "status")
-    return kind === "backup"
-      ? ["Oluşturuldu", "Doğrulandı", "Bekliyor", "Başarısız"]
-      : ["Bekliyor", "Onaylandı", "Ödendi", "Reddedildi"];
-  if (k === "mode") return ["Şerit", "Açılır pencere"];
-  if (k === "audience") return ["Herkes", "İlk sipariş"];
-}
-function defaults(kind: Kind) {
-  const f: Fields =
-    kind === "layout"
-      ? { order: sections.join("|") }
-      : kind === "policy"
-        ? { max: "10", daily: "5", days: "30", photos: "10" }
-        : kind === "risk"
-          ? { reports: "2", daily: "8", price: "20" }
-          : {};
-  for (const key of Object.keys(schema[kind]))
-    if (choices(kind, key)) f[key] = choices(kind, key)![0];
-  return f;
-}
-export default function Editor({ kind, term }: { kind: Kind; term: string }) {
-  const query = useQuery({
-    queryKey: ["studio", "editor", kind],
-    queryFn: () => records({ data: { kind } }),
-  });
-  const [selected, pick] = useState(term ? "+" : "");
-  const active = {
-    rules: useFlag("studio_kural"),
-    site: useFlag("studio_site"),
-    support: useFlag("studio_destek"),
-    shop: useFlag("studio_paket"),
-  };
-  const flag = ["word", "restriction", "limit", "policy"].includes(kind)
-    ? "rules"
-    : ["layout", "seo", "banner", "brand", "ad", "campaign", "maintenance"].includes(kind)
-      ? "site"
-      : ["package", "plan", "coupon"].includes(kind)
-        ? "shop"
-        : kind === "reply"
-          ? "support"
-          : null;
-  if (!query.data) return <State query={query} />;
-  const list = query.data;
-  const item = selected === "+" ? undefined : (list.find((r) => r.id === selected) ?? list[0]);
-  return (
-    <>
-      <div className="st-line">
-        <p>{hints[kind]}</p>
-        {flag && (
-          <button onClick={() => go("flags")}>
-            Bu hesapta {active[flag] ? "açık" : "kapalı"} · Özellik anahtarları ↗
-          </button>
-        )}
-      </div>
-      {kind === "backup" && <Backup />}
-      <Split
-        selected={!!selected || !list.length || single.includes(kind)}
-        back={() => pick("")}
-        list={
-          <>
-            {!single.includes(kind) && (
-              <button className="st-primary" onClick={() => pick("+")}>
-                <Plus size={17} /> Yeni kayıt
-              </button>
-            )}
-            {list.map((r) => (
-              <button
-                className="st-entry"
-                key={r.id}
-                aria-pressed={item?.id === r.id}
-                onClick={() => pick(r.id)}
-              >
-                <div>
-                  <strong>{r.label}</strong>
-                  <small>
-                    {date(r.updated)} · v{r.revision}
-                  </small>
-                </div>
-                <em>
-                  {kind === "backup" || kind === "refund"
-                    ? r.fields.status
-                    : r.enabled
-                      ? "Etkin"
-                      : "Pasif"}
-                </em>
-              </button>
-            ))}
-            {!list.length && <p>İlk kaydınızı oluşturun.</p>}
-          </>
-        }
-      >
-        <Edit
-          key={(item?.id || "+") + item?.revision}
-          kind={kind}
-          original={item}
-          term={term}
-          done={pick}
-        />
-      </Split>
-    </>
-  );
-}
 function Backup() {
-  const q = useQuery({ queryKey: ["studio", "backup"], queryFn: () => backupInfo() });
-  const { act, busy } = useAction();
-  const [result, set] = useState("");
-  if (!q.data) return <State query={q} />;
+  const { scope } = useSpace(),
+    { busy, run } = useTask();
+  const q = useQuery({ queryKey: [rootKey, "backup-info", scope], queryFn: () => backupInfo() });
+  if (!q.data) return <Wait query={q} />;
   return (
-    <div className="st-box st-line">
-      <p>{result || q.data.message}</p>
+    <div className="sky-sheet sky-caption">
+      <span>{q.data.message}</span>
       <button
-        className="st-primary"
+        className="sky-btn fill"
         disabled={busy || !q.data.available || q.data.busy}
         onClick={() =>
-          act(async () => {
-            set("Arşiv hazırlanıyor…");
-            try {
-              const response = await takeBackup();
-              if (!response.ok) throw new Error(response.body);
-              set(response.body);
-            } catch (e) {
-              set("");
-              throw e;
-            }
-          }, "Veritabanı arşivi özel sunucu diskine yazılsın mı?")
+          run(
+            async () => {
+              const result = await takeBackup();
+              if (!result.ok) throw Error(result.body);
+            },
+            "Sunucu yedeği oluşturulsun mu?",
+            "Yedek oluşturuldu.",
+          )
         }
       >
-        Şimdi yedekle
+        <DatabaseBackup />
+        Yedekle
       </button>
     </div>
   );
 }
-function Edit({
+function previewImage(f: Fields) {
+  const path = f.image || f.logo || f.share;
+  return path && safeUrl(path) ? path : null;
+}
+export default function Composer({ kind, term }: { kind: Kind; term: string }) {
+  const { scope, open } = useSpace();
+  const site = useFlag("studio_site"),
+    support = useFlag("studio_destek"),
+    rules = useFlag("studio_kural"),
+    pack = useFlag("studio_paket");
+  const gate = ["banner", "brand", "ad", "campaign", "seo", "layout", "maintenance"].includes(kind)
+    ? site
+    : kind === "reply"
+      ? support
+      : ["policy", "limit", "word", "restriction"].includes(kind)
+        ? rules
+        : ["package", "coupon"].includes(kind)
+          ? pack
+          : true;
+  const query = useQuery({
+    queryKey: [rootKey, "records", scope, kind],
+    queryFn: () => records({ data: { kind } }),
+  });
+  const [selected, edit] = useState<Version | null | undefined>(term ? null : undefined),
+    [q, search] = useState("");
+  if (!query.data) return <Wait query={query} />;
+  const list = query.data.filter((r) =>
+    fold(r.label + " " + Object.values(r.fields).join(" ")).includes(fold(q)),
+  );
+  const solo = single.includes(kind);
+  const record = solo ? (query.data[0] ?? null) : selected;
+  return (
+    <div className="sky-stack">
+      {!gate && (
+        <div className="sky-note sky-caption">
+          <span>İlgili özellik bu web oturumunda kapalı.</span>
+          <button className="sky-link" onClick={() => open("flags")}>
+            Anahtarlara git
+            <ArrowUpRight />
+          </button>
+        </div>
+      )}
+      {kind === "backup" && <Backup />}
+      {record !== undefined ? (
+        <Draft
+          key={record?.id + "-" + record?.revision}
+          kind={kind}
+          initial={record}
+          term={term}
+          close={solo ? undefined : () => edit(undefined)}
+        />
+      ) : (
+        <>
+          <div className="sky-toolbar">
+            <label className="sky-filter">
+              <Search />
+              <input
+                type="search"
+                aria-label="Kayıt ara"
+                placeholder="İçerikte ara"
+                value={q}
+                onChange={(e) => search(e.target.value)}
+              />
+            </label>
+            <button className="sky-btn fill" onClick={() => edit(null)}>
+              <Plus />
+              Yeni kayıt
+            </button>
+          </div>
+          {list.length ? (
+            <div className="sky-gallery">
+              {list.map((r) => {
+                const img = previewImage(r.fields);
+                return (
+                  <button className="sky-sheet sky-card" key={r.id} onClick={() => edit(r)}>
+                    {img && <img loading="lazy" alt="" src={img} />}
+                    <div className="sky-caption">
+                      <Tag
+                        value={
+                          r.enabled
+                            ? current(r.fields)
+                              ? "Etkin"
+                              : r.fields.start && new Date(r.fields.start) > new Date()
+                                ? "Planlandı"
+                                : "Süresi doldu"
+                            : "Kapalı"
+                        }
+                      />
+                      <ArrowUpRight />
+                    </div>
+                    <h2>{r.label}</h2>
+                    <p>
+                      {r.fields.body ||
+                        r.fields.reason ||
+                        groups[kind]
+                          .filter(([k]) => r.fields[k])
+                          .slice(0, 3)
+                          .map(([k, n]) => n + " · " + r.fields[k])
+                          .join(" / ")}
+                    </p>
+                    <small>
+                      {date(r.updated)} · Sürüm {r.revision}
+                    </small>
+                  </button>
+                );
+              })}
+            </div>
+          ) : (
+            <div className="sky-sheet">
+              <Empty>{q ? "Sonuç bulunamadı." : "Henüz kayıt eklenmedi."}</Empty>
+            </div>
+          )}
+        </>
+      )}
+    </div>
+  );
+}
+function Draft({
   kind,
-  original,
+  initial,
   term,
-  done,
+  close,
 }: {
   kind: Kind;
-  original?: StudioRecord & { history: StudioRecord[] };
+  initial: Version | null;
   term: string;
-  done: (id: string) => void;
+  close?: () => void;
 }) {
-  const [label, title] = useState(original?.label ?? (single.includes(kind) ? labels[kind] : "")),
-    [fields, set] = useState<Fields>(
-      original?.fields ?? {
-        ...defaults(kind),
-        ...(term ? (kind === "refund" ? { order: term } : { user: term }) : {}),
-      },
-    ),
-    [enabled, toggle] = useState(original?.enabled ?? false);
-  const { busy, act, error } = useAction();
-  const change = (k: string, v: string) => set({ ...fields, [k]: v });
-  const order = fields.order?.split("|") ?? [];
-  function move(a: number, b: number) {
-    if (a < 0 || b < 0 || a >= order.length || b >= order.length) return;
-    const next = [...order];
-    next.splice(b, 0, ...next.splice(a, 1));
-    change("order", next.join("|"));
+  const { busy, run } = useTask();
+  const specs = groups[kind];
+  const [label, title] = useState(initial?.label ?? (single.includes(kind) ? labels[kind] : "")),
+    [enabled, toggle] = useState(initial?.enabled ?? false);
+  const [fields, update] = useState<Fields>(() => {
+    const f: Fields = kind === "layout" ? { order: sections.join("|") } : {};
+    for (const [key, , type] of specs) if (Array.isArray(type)) f[key] = type[0];
+    if (term) f[kind === "refund" ? "order" : "user"] = term;
+    return { ...f, ...initial?.fields };
+  });
+  const set = (k: string, v: string) => update((prev) => ({ ...prev, [k]: v }));
+  const img = previewImage(fields),
+    order = fields.order?.split("|") || [];
+  function move(from: number, to: number) {
+    if (from < 0 || to < 0 || to >= order.length || from >= order.length) return;
+    const copy = [...order];
+    copy.splice(to, 0, ...copy.splice(from, 1));
+    set("order", copy.join("|"));
   }
-  const image = fields.image || fields.logo || fields.share;
   return (
-    <form
-      onSubmit={(e) => {
-        e.preventDefault();
-        act(
-          async () => {
-            const id = await storeRecord({
-              data: {
-                kind,
-                fields,
-                label,
-                enabled,
-                id: original?.id,
-                revision: original?.revision,
-              },
-            });
-            done(id);
-          },
-          kind === "refund" && fields.status === "Ödendi"
-            ? "Ödemenin banka üzerinden yapıldığını onaylıyor musunuz? Kayıt daha sonra değiştirilemez."
-            : enabled || original?.enabled
-              ? "Bu değişiklik yayına uygulansın mı?"
-              : undefined,
-        );
-      }}
-    >
-      <fieldset className="st-form" disabled={busy}>
-        <div className="st-line">
-          <h2>{original ? "Kaydı düzenle" : "Yeni kayıt"}</h2>
-          <label hidden={kind === "backup" || kind === "refund"}>
-            <input type="checkbox" checked={enabled} onChange={(e) => toggle(e.target.checked)} />{" "}
-            Etkin
-          </label>
-        </div>
-        <label>
-          {kind === "coupon" ? "Kupon kodu" : kind === "word" ? "Yasaklı ifade" : "Başlık"}
-          <input required maxLength={140} value={label} onChange={(e) => title(e.target.value)} />
-        </label>
-        {kind === "layout" && (
-          <div>
-            {order.map((s, i) => (
-              <div
-                className="st-line st-sort"
-                key={s}
-                draggable
-                onDragStart={(e) => e.dataTransfer.setData("text/plain", String(i))}
-                onDragOver={(e) => e.preventDefault()}
-                onDrop={(e) => {
-                  e.preventDefault();
-                  move(+e.dataTransfer.getData("text/plain"), i);
-                }}
-              >
-                <GripVertical size={16} />
-                {s}
-                <button
-                  type="button"
-                  aria-label="Yukarı"
-                  disabled={!i}
-                  onClick={() => move(i, i - 1)}
-                >
-                  <ArrowUp size={14} />
-                </button>
-                <button
-                  type="button"
-                  aria-label="Aşağı"
-                  disabled={i === order.length - 1}
-                  onClick={() => move(i, i + 1)}
-                >
-                  <ArrowDown size={14} />
-                </button>
-              </div>
-            ))}
-          </div>
-        )}
-        <div className="st-fields">
-          {Object.entries(schema[kind]).map(([k, name]) => {
-            const props = {
-              value: fields[k] ?? "",
-              onChange: (e: { target: { value: string } }) => change(k, e.target.value),
-            };
-            const options = choices(kind, k);
-            return (
-              <label key={k}>
-                {name}
-                {options ? (
-                  <select {...props}>
-                    {options.map((o) => (
-                      <option key={o}>{o}</option>
-                    ))}
-                  </select>
-                ) : ["body", "reason"].includes(k) ? (
-                  <textarea {...props} rows={5} />
-                ) : (
-                  <input
-                    {...props}
-                    type={
-                      k in time
-                        ? "date"
-                        : k === "color"
-                          ? "color"
-                          : [
-                                "priority",
-                                "price",
-                                "credits",
-                                "days",
-                                "threshold",
-                                "daily",
-                                "photos",
-                                "reports",
-                                "percent",
-                                "max",
-                                "monthly",
-                                "annual",
-                                "amount",
-                              ].includes(k)
-                            ? "number"
-                            : "text"
-                    }
-                  />
-                )}
-              </label>
-            );
-          })}
-        </div>
-        {("body" in schema[kind] || image) && (
-          <section className="st-preview">
-            <small>Önizleme</small>
-            {safeUrl(image) && image && <img src={image} alt="" />}
-            <h2 style={{ color: fields.color }}>{label}</h2>
-            <p>{fields.body}</p>
-            {fields.url}
-          </section>
-        )}
-        {error && <p role="alert">{error}</p>}
-        <div className="st-row">
-          <button className="st-primary">
-            {kind === "backup" || kind === "refund"
-              ? "Kaydı sakla"
-              : enabled
-                ? "Etkin kaydet"
-                : original?.enabled
-                  ? "Devre dışı bırak"
-                  : "Taslak kaydet"}
-          </button>
-          {kind === "mail" && (
-            <button
-              type="button"
-              onClick={() =>
-                act(
-                  () => sendTest({ data: { title: label, body: fields.body } }),
-                  "Kendi e-posta hesabınıza test gönderilsin mi?",
-                )
-              }
-            >
-              Kendime test gönder
+    <div className="sky-split">
+      <section className="sky-sheet sky-stack">
+        <div className="sky-caption">
+          <h2>{initial ? "Kaydı düzenle" : "Yeni kayıt"}</h2>
+          {close && (
+            <button className="sky-link" onClick={close}>
+              Listeye dön
             </button>
           )}
         </div>
-        {!!original?.history.length && (
-          <details>
-            <summary>Önceki sürümler</summary>
-            {original.history.map((v) => (
+        {descriptions[kind] && <p className="sky-note">{descriptions[kind]}</p>}
+        <form
+          className="sky-stack"
+          onSubmit={(e) => {
+            e.preventDefault();
+            const data = {
+              kind,
+              label,
+              fields,
+              enabled,
+              id: initial?.id,
+              revision: initial?.revision,
+            };
+            void run(
+              async () => {
+                validateRecord(data);
+                await storeRecord({ data });
+              },
+              enabled || initial?.enabled ? "Etkin ayarlar değişecek. Kaydedilsin mi?" : undefined,
+              undefined,
+              close,
+            );
+          }}
+        >
+          <label className="sky-field">
+            {kind === "coupon" ? "Kupon kodu" : kind === "word" ? "Yasaklı ifade" : "Başlık"}
+            <input value={label} required maxLength={140} onChange={(e) => title(e.target.value)} />
+          </label>
+          {kind === "layout" && (
+            <div className="sky-sort">
+              {order.map((item, i) => (
+                <div
+                  key={item}
+                  draggable
+                  onDragStart={(e) => e.dataTransfer.setData("text/plain", item)}
+                  onDragOver={(e) => e.preventDefault()}
+                  onDrop={(e) => {
+                    e.preventDefault();
+                    move(order.indexOf(e.dataTransfer.getData("text/plain")), i);
+                  }}
+                >
+                  <GripVertical />
+                  {item}
+                  <button
+                    type="button"
+                    className="sky-icon"
+                    disabled={i === 0}
+                    aria-label={item + " yukarı"}
+                    onClick={() => move(i, i - 1)}
+                  >
+                    <ArrowUp />
+                  </button>
+                  <button
+                    type="button"
+                    className="sky-icon"
+                    aria-label={item + " aşağı"}
+                    disabled={i === order.length - 1}
+                    onClick={() => move(i, i + 1)}
+                  >
+                    <ArrowDown />
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
+          <div className="sky-fields">
+            {specs.map(([key, name, type]) => {
+              const common = {
+                value: fields[key] ?? "",
+                onChange: (
+                  e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement>,
+                ) => set(key, e.target.value),
+              };
+              return (
+                <label
+                  key={key}
+                  className={"sky-field " + (!type || type === "area" ? "wide" : "")}
+                >
+                  {name}
+                  {Array.isArray(type) ? (
+                    <select {...common}>
+                      {type.map((v) => (
+                        <option key={v}>{v}</option>
+                      ))}
+                    </select>
+                  ) : type === "area" ? (
+                    <textarea rows={5} maxLength={4000} {...common} />
+                  ) : (
+                    <input
+                      type={type || "text"}
+                      {...common}
+                      value={type === "color" ? fields[key] || "#6944ea" : common.value}
+                    />
+                  )}
+                </label>
+              );
+            })}
+          </div>
+          <div className="sky-actions">
+            <label className="sky-tick">
+              <input type="checkbox" checked={enabled} onChange={(e) => toggle(e.target.checked)} />
+              Etkin
+            </label>
+            <button disabled={busy} className="sky-btn fill">
+              <Save />
+              Kaydet
+            </button>
+            {kind === "mail" && (
               <button
-                key={v.revision}
                 type="button"
-                onClick={() => {
-                  set(v.fields);
-                  title(v.label);
-                  toggle(false);
-                }}
+                className="sky-btn"
+                disabled={busy || !fields.body || !label}
+                onClick={() =>
+                  run(
+                    () => sendTest({ data: { title: label, body: fields.body } }),
+                    "Test e-postası gönderilsin mi?",
+                    "Test gönderildi.",
+                  )
+                }
               >
-                v{v.revision} · {v.label} → Taslağa al
+                Test gönder
               </button>
-            ))}
-          </details>
+            )}
+          </div>
+        </form>
+      </section>
+      <aside className="sky-stack sky-sticky">
+        <div className="sky-sheet sky-stack">
+          <h3 className="sky-actions">
+            <Eye />
+            Önizleme
+          </h3>
+          {kind === "layout" ? (
+            <div className="sky-wire">
+              <div className="sky-dots">
+                <i />
+                <i />
+                <i />
+              </div>
+              {order.map((s) => (
+                <div className="sky-layer" key={s}>
+                  {s === "Arama" ? (
+                    <div className="sky-mock-input">
+                      <Search />
+                      İlan ara
+                    </div>
+                  ) : (
+                    <>
+                      <strong>{s}</strong>
+                      <div className={s === "Kategoriler" ? "sky-rounds" : "sky-blocks"}>
+                        {Array.from({ length: s === "Kategoriler" ? 6 : 4 }, (_, i) => (
+                          <span key={i} />
+                        ))}
+                      </div>
+                    </>
+                  )}
+                </div>
+              ))}
+            </div>
+          ) : ["banner", "ad", "campaign"].includes(kind) ? (
+            <div className="sky-poster">
+              {img && <img src={img} alt="" />}
+              <div>
+                <small>{fields.mode || labels[kind]}</small>
+                <h2>{label || "Başlık"}</h2>
+                <p>{fields.body}</p>
+                {fields.url && <ArrowUpRight />}
+              </div>
+            </div>
+          ) : (
+            <div className="sky-sample" style={{ borderTopColor: fields.color || undefined }}>
+              {img && <img src={img} alt="" />}
+              <small>{labels[kind]}</small>
+              <h2>{label || "Başlık"}</h2>
+              {fields.body && <p className="sky-body">{fields.body}</p>}
+              {specs
+                .filter(([k]) => k !== "body" && k !== "image" && fields[k])
+                .map(([k, n]) => (
+                  <p key={k}>
+                    <small>{n}</small> {fields[k]}
+                  </p>
+                ))}
+            </div>
+          )}
+        </div>
+        {!!initial?.history?.length && (
+          <div className="sky-sheet">
+            <Details title="Önceki sürümler">
+              {initial.history.map((v, i) => (
+                <button
+                  key={i}
+                  className="sky-btn"
+                  onClick={() => {
+                    title(v.label);
+                    update(v.fields);
+                    toggle(v.enabled);
+                  }}
+                >
+                  <History />
+                  Sürüm {v.revision} · Taslağa al
+                </button>
+              ))}
+            </Details>
+          </div>
         )}
-      </fieldset>
-    </form>
+      </aside>
+    </div>
   );
 }
