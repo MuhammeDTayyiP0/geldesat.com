@@ -1,3 +1,4 @@
+import {activeRules} from "../studio-rules";
 import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
 import { getSql } from "@/lib/db";
@@ -386,16 +387,24 @@ export const adminListingsAction = createServerFn({ method: "POST" })
       const statuses = allowed ?? [];
       let updatedIds: string[];
 
+      const durations = new Map<string,number>();
+      if (GOES_LIVE.has(data.action)) {
+        for (const {user_id} of rows) if (!durations.has(user_id)) {
+          const policy = (await activeRules(tx,user_id)).find(r=>r.kind==="policy");
+          durations.set(user_id, Number(policy?.fields.days??30));
+        }
+      }
+      const daysByListing = Object.fromEntries(rows.map(row=>[row.id,durations.get(row.user_id)]));
       switch (data.action) {
         case "approve": {
-          // The 30-day run starts when the listing goes live.
+          // The publication period starts when the listing goes live.
           const res = await tx.query<{ id: string }>(
             `update listings l set status='ACTIVE', approved_at=now(), status_before_ban=null, rejection_reason=null, updated_at=now(),
-               expires_at=greatest(coalesce(expires_at, now()), now() + interval '30 days')
+               expires_at=greatest(coalesce(expires_at, now()), now() + make_interval(days=>(($3::jsonb)->>l.id)::int))
              where l.id = any($1::text[]) and l.status = any($2::text[])
                and exists (select 1 from profiles p where p.user_id = l.user_id and p.banned_at is null and p.deletion_requested_at is null)
              returning l.id`,
-            [ids, statuses],
+            [ids, statuses, JSON.stringify(daysByListing)],
           );
           updatedIds = res.map((r) => r.id);
           break;
@@ -420,11 +429,11 @@ export const adminListingsAction = createServerFn({ method: "POST" })
           // An admin putting a listing live approves it.
           const res = await tx.query<{ id: string }>(
             `update listings l set status='ACTIVE', approved_at=coalesce(approved_at, now()), status_before_ban=null, rejection_reason=null, updated_at=now(),
-               expires_at=case when expires_at is null or expires_at < now() then now() + interval '30 days' else expires_at end
+               expires_at=case when expires_at is null or expires_at < now() then now() + make_interval(days=>(($3::jsonb)->>l.id)::int) else expires_at end
              where l.id = any($1::text[]) and l.status = any($2::text[])
                and exists (select 1 from profiles p where p.user_id = l.user_id and p.banned_at is null and p.deletion_requested_at is null)
              returning l.id`,
-            [ids, statuses],
+            [ids, statuses, JSON.stringify(daysByListing)],
           );
           updatedIds = res.map((r) => r.id);
           break;

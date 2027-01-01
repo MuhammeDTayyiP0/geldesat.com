@@ -45,6 +45,11 @@ export const VERSION_PATTERN = /^\d+\.\d+\.\d+$/;
  * `useFlag("…")` name is not listed, or a listed one is no longer read.
  */
 export const CODE_FLAGS: Record<string, string> = {
+  studio_bakim: "Mobil bakım ekranı. Android ve iOS ayrı seçilebilir.",
+  studio_site: "Web görünümü, reklamlar, bakım ve arama ölçümü.",
+  studio_destek: "Üye destek ve itiraz merkezi.",
+  studio_paket: "Web kredi siparişi, kupon ve ilan öne çıkarma.",
+  studio_kural: "Yeni ilan, mesaj ve kota kuralları.",
   admin_v2: "Yönetim panelinde V1 ve yeni V2 çalışma alanı arasında geçiş.",
   kesif_v2: "Ana sayfada şehre göre arama, kişiselleştirilmiş sıralama ve fotoğraflı vitrin.",
   magaza_vitrini: "Kurumsal profillerde mağazanın kendi ilanlarından oluşturulan etkileşimli kapak.",

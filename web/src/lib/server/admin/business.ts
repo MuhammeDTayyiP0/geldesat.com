@@ -497,6 +497,7 @@ export const adminListCreditOrders = createServerFn({ method: "POST" })
           user_id: String(r.user_id),
           buyer_name: String(r.buyer_name),
           buyer_email: strOrNull(r.buyer_email),
+          invoice: strOrNull(r.studio_invoice),
           sku: String(r.sku),
           credits: num(r.credits),
           price: num(r.price),
@@ -537,7 +538,7 @@ export const adminResolveCreditOrder = createServerFn({ method: "POST" })
         [data.id, data.status],
       ))[0];
       if (!claimed) throw new Error("Bu talep bulunamadı veya zaten işlendi.");
-      if (data.status === "PAID") {
+      if (data.status === "PAID" && num(claimed.credits)>0) {
         await tx.query("insert into credit_ledger (id, user_id, amount, reason) values ($1,$2,$3,$4)", [
           newId("crd"),
           claimed.user_id,
@@ -548,14 +549,15 @@ export const adminResolveCreditOrder = createServerFn({ method: "POST" })
       return claimed;
     });
     if (data.status === "PAID") {
-      await notify(row.user_id, "credit", "Krediniz yüklendi", `${row.credits} doping kredisi hesabınıza eklendi.`, "/doping");
+      if(!num(row.credits))await notify(row.user_id,"system","Mağaza planı etkinleştirildi","Abonelik sürenizi paketler sayfasında görebilirsiniz.","/doping");
+      else await notify(row.user_id, "credit", "Krediniz yüklendi", `${row.credits} doping kredisi hesabınıza eklendi.`, "/doping");
     } else {
       await notify(
         row.user_id,
         "credit",
-        "Kredi talebi reddedildi",
+        "Havale talebi reddedildi",
         reason
-          ? `Kredi talebiniz reddedildi. Gerekçe: ${reason}`
+          ? `Havale talebiniz reddedildi. Gerekçe: ${reason}`
           : "Havaleniz bulunamadı veya talep iptal edildi. Sorularınız için destek ekibimize yazın.",
         "/doping",
       );
@@ -566,7 +568,7 @@ export const adminResolveCreditOrder = createServerFn({ method: "POST" })
       data.status === "PAID" ? "order.paid" : "order.reject",
       "order",
       data.id,
-      `${row.credits} kredilik talep (${row.price} TL) ${data.status === "PAID" ? "onaylandı" : "reddedildi"}${reason ? ` — ${reason}` : ""}`,
+      `${num(row.credits)?row.credits+" kredilik talep":"Mağaza aboneliği"} (${row.price} TL) ${data.status === "PAID" ? "onaylandı" : "reddedildi"}${reason ? ` — ${reason}` : ""}`,
       reason ? { reason } : undefined,
     );
     return { ok: true as const };

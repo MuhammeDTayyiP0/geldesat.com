@@ -14,6 +14,8 @@ import { KeyboardProvider } from 'react-native-keyboard-controller';
 import { restoreSession } from '@/auth/auth';
 import { useSession } from '@/auth/session';
 import { clearPrivateQueries, queryClient, useConfig, useCounts } from '@/api/queries';
+import { EmptyState } from '@/ui/States';
+import { useFlag } from '@/lib/flags';
 import { ForceUpdate } from '@/features/app/ForceUpdate';
 import { OfflineBanner } from '@/features/app/OfflineBanner';
 import { DeletionBanner } from '@/features/account/DeletionBanner';
@@ -111,7 +113,14 @@ export default function RootLayout() {
 
 /** The admin panel's lowest supported store version (Ayarlar → Mobil uygulama): older apps only see the update screen. */
 function UpdateGate({ children }: { children: React.ReactNode }) {
-  const { data } = useConfig();
+  const { data, refetch, isFetching, isRefetchError } = useConfig();
+  const maintenance = useFlag('studio_bakim') && data?.mobileApp?.maintenance;
+  if (maintenance) {
+    return <EmptyState icon={CircleAlert} title={maintenance.title}
+      message={isRefetchError ? 'Bağlantı kurulamadı. Lütfen yeniden deneyin.' : maintenance.message}
+      action={<Button title={isFetching ? 'Kontrol ediliyor…' : 'Tekrar kontrol et'}
+        disabled={isFetching} onPress={() => void refetch()} />} />;
+  }
   const app = data?.mobileApp;
   const min = Platform.OS === 'ios' ? app?.min_ios_version : app?.min_android_version;
   if (Platform.OS !== 'web' && isOlderVersion(Constants.expoConfig?.version, min)) {

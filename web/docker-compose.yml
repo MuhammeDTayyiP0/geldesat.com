@@ -30,7 +30,10 @@ services:
         condition: service_healthy
     ports:
       - "${GELDESAT_PORT:-3000}:3000"
+    volumes:
+      - geldesat_backups:/var/backups/geldesat
     environment:
+      STUDIO_BACKUP_ENABLED: "1"
       # POSTGRES_PASSWORD URL-reserved karakterler (@ : / # % ?) içermemelidir.
       DATABASE_URL: postgres://geldesat:${POSTGRES_PASSWORD:?POSTGRES_PASSWORD gerekli}@db:5432/geldesat
       BETTER_AUTH_URL: ${BETTER_AUTH_URL:-http://127.0.0.1:3000}
@@ -70,4 +73,5 @@ services:
         max-file: "3"
 
 volumes:
+  geldesat_backups:
   geldesat_pg:

@@ -22,11 +22,12 @@ export const Route = createFileRoute("/api/cron/sweep")({
     handlers: {
       POST: async ({ request }) => {
         if (!authorized(request)) return new Response("Not found", { status: 404 });
-        const [{ sweepExpiryReminders }, { sweepRetention }, { sweepMessageDigests }] = await Promise.all([
-          import("@/lib/server/ops"),
-          import("@/lib/server/retention"),
-          import("@/lib/server/message-digest"),
-        ]);
+        const [{ sweepExpiryReminders }, { sweepRetention }, { sweepMessageDigests }] =
+          await Promise.all([
+            import("@/lib/server/ops"),
+            import("@/lib/server/retention"),
+            import("@/lib/server/message-digest"),
+          ]);
         const results: Record<string, string> = {};
         const counts: Record<string, { processed: number; skipped: number; failed: number }> = {};
         for (const [name, run] of [
@@ -45,12 +46,28 @@ export const Route = createFileRoute("/api/cron/sweep")({
             results[name] = "error";
           }
         }
+        try {
+          const { alerts, expireSuspensions, closeTerms } =
+            await import("@/lib/server/studio-data");
+          const { getSql } = await import("@/lib/db");
+          const sql = await getSql();
+          await expireSuspensions(sql);
+          await closeTerms(sql);
+          await alerts(sql);
+          await sql.query("delete from studio_counts where day<current_date-90");
+          results.studio = "ok";
+        } catch {
+          results.studio = "error";
+        }
         const ok = !Object.values(results).includes("error");
         await setAppConfig("cron_last_result", { ok, results, counts });
         if (Object.values(results).every((r) => r === "ok")) {
           await setAppConfig("cron_last_run", new Date().toISOString());
         }
-        return Response.json({ ok, results, counts }, { status: ok ? 200 : 500, headers: { "Cache-Control": "private, no-store" } });
+        return Response.json(
+          { ok, results, counts },
+          { status: ok ? 200 : 500, headers: { "Cache-Control": "private, no-store" } },
+        );
       },
     },
   },

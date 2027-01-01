@@ -38,12 +38,19 @@ export const Route = createFileRoute("/api/mobile/config")({
             }),
           ]);
 
+          let maintenance = null;
+          if (features.studio_bakim) {
+            const {getSql} = await import("@/lib/db");
+            const {rules} = await import("@/lib/server/studio-rules");
+            const [item] = await rules(await getSql(), ["maintenance"]);
+            if (item?.fields[platformOf(url,request)] === "Açık") maintenance = { title:item.label, message:item.fields.body||"Kısa süre sonra tekrar deneyin." };
+          }
           return new Response(
             JSON.stringify({
               success: true,
               homeSections: sections,
               features,
-              mobileApp,
+              mobileApp:{...mobileApp,maintenance},
               auth: { google: googleAuthConfigured },
             }),
             {

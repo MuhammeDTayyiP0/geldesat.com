@@ -1,3 +1,4 @@
+import {lazy, Suspense} from "react";
 import { Navigation } from "./v2/Navigation";
 import { WorkspaceContext } from "./workspace";
 import { canVisit, scopeNames } from "@/lib/admin-access";
@@ -46,6 +47,8 @@ const THEME_META: Record<ThemePref, { label: string; icon: typeof Sun }> = {
 };
 
 /** Providers + chrome for every /admin screen. */
+const Studio=lazy(()=>import("@/studio/Studio").then(m=>({default:m.Studio})));
+
 export function AdminShell({ children }: { children: ReactNode }) {
   const [client] = useState(
     () =>
@@ -95,6 +98,14 @@ function Chrome({ children }: { children: ReactNode }) {
       /* optional */
     }
   }
+  if (!scope && access.error) return <ErrorState error={access.error} onRetry={() => void access.refetch()} />;
+  if (!scope)
+    return (
+      <div className="grid min-h-dvh place-items-center">
+        <Spinner />
+      </div>
+    );
+  if (v2) return <Suspense fallback={<Spinner />}><Studio key={user?.id} scope={scope} exit={()=>switchVersion(false)} /></Suspense>;
   const versions = (
     <div
       role="group"
@@ -129,6 +140,12 @@ function Chrome({ children }: { children: ReactNode }) {
       )}
     </div>
   );
+  return <LegacyPanel versions={versions} scope={scope}>{children}</LegacyPanel>;
+}
+
+function LegacyPanel({children, versions, scope}: {children: ReactNode;versions: ReactNode;scope:import("@/lib/admin-access").Scope}) {
+  const {user}=useCurrentUserState();
+  const v2=false;
   const pathname = useRouterState({ select: (s) => s.location.pathname.replace(/\/+$/, "") || "/" });
   const theme = useThemePref((root.useLoaderData() as RootLoaderData | undefined)?.theme ?? "system");
   const [mobileOpen, setMobileOpen] = useState(false);
@@ -189,13 +206,6 @@ function Chrome({ children }: { children: ReactNode }) {
     return () => window.removeEventListener("keydown", onKey);
   }, []);
 
-  if (!scope && access.error) return <ErrorState error={access.error} onRetry={() => void access.refetch()} />;
-  if (!scope)
-    return (
-      <div className="grid min-h-dvh place-items-center">
-        <Spinner />
-      </div>
-    );
   const allowed = ALL_NAV_ITEMS.filter((i) => canVisit(scope, i.to));
   const content =
     !canVisit(scope, pathname) || (pathname === "/admin" && scope !== "owner" && scope !== "analyst") ? (

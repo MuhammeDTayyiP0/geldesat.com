@@ -422,6 +422,7 @@ export type MobileConfig = {
   homeSections: string[];
   features: Record<string, boolean>;
   mobileApp: {
+    maintenance?: {title:string; message:string} | null;
     min_ios_version: string;
     min_android_version: string;
     announcement: string | null;

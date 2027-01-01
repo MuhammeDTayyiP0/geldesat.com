@@ -1,3 +1,5 @@
+import {useFlag} from "@/lib/use-flag";
+import {Shop} from "@/studio/Public";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { Ban } from "lucide-react";
 import { buttonVariants } from "@/components/ui/button";
@@ -13,6 +15,7 @@ export const Route = createFileRoute("/doping")({
 });
 
 function Doping() {
+  if(useFlag("studio_paket"))return <Shop/>;
   return (
     <div className="mx-auto max-w-md px-4 py-16 text-center">
       <div className="rounded-xl border border-border bg-surface p-8 shadow-card">

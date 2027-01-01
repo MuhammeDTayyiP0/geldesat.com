@@ -1,3 +1,4 @@
+import {activeRules,checkPost} from "./studio-rules";
 import { z } from "zod";
 import { getSql, type Sql } from "@/lib/db";
 import { maxActiveListingsFor } from "@/lib/account-type";
@@ -61,7 +62,9 @@ export async function assertCapacity(tx: Sql, userId: string, extra: number) {
   );
   if (!row) throw new Error("Profil bulunamadı.");
   if (row.role === "ADMIN") return;
-  const limit = maxActiveListingsFor(row.plan ? "CORPORATE" : "INDIVIDUAL", row.plan);
+  const configured=await activeRules(tx,userId)
+  const custom=configured.find(r=>r.kind==="limit"&&r.fields.user===userId)??(!row.plan?configured.find(r=>r.kind==="policy"):undefined)
+  const limit = custom?Number(custom.fields.max):maxActiveListingsFor(row.plan ? "CORPORATE" : "INDIVIDUAL", row.plan);
   if (row.used + extra > limit) {
     throw new Error(`Aktif ilan limitiniz ${limit}. Bekleyen ilanlar dahil ${Math.max(0, limit - row.used)} boş yeriniz var.`);
   }
@@ -75,8 +78,9 @@ export async function renewOwnerListing(sql: Sql, userId: string, id: string) {
     );
     if (!row) throw new Error("İlan bulunamadı");
     assertRenewable(row.status);
+    const duration=await checkPost(tx,userId,"İlan");
     if (row.expired && (row.status === "ACTIVE" || row.status === "PENDING")) await assertCapacity(tx, userId, 1);
-    await tx.query("update listings set expires_at=now()+interval '30 days', updated_at=now() where id=$1", [id]);
+    await tx.query("update listings set expires_at=now()+make_interval(days=>$2), updated_at=now() where id=$1", [id,duration]);
   });
   clearCatalogCache();
 }
@@ -174,6 +178,7 @@ export async function saveListingRecord(userId: string, data: ListingInputData) 
   const saveLat = hasExplicitPin ? Number(data.lat!.toFixed(6)) : null;
   const saveLng = hasExplicitPin ? Number(data.lng!.toFixed(6)) : null;
   if (data.id && existing) {
+    await checkPost(sql,ownerId,"İlan",[data.title,data.description,data.phone].join(" "),data.categoryId,data.images.length);
     await assertStoreOwner(ownerId);
     const txResult = await sql.transaction(async (tx) => {
       await lockListingOwner(tx, ownerId);
@@ -271,6 +276,7 @@ export async function saveListingRecord(userId: string, data: ListingInputData) 
     const prior = await sent(tx);
     if (prior) return { winner: prior };
     await assertCapacity(tx, userId, 1);
+    const duration=await checkPost(tx,userId,"İlan",[data.title,data.description,data.phone].join(" "),data.categoryId,data.images.length,1);
     // Claimed in one statement, so two listings sent together cannot both be "the first".
     const claimedFirst =
       mode === "first_free" &&
@@ -279,11 +285,11 @@ export async function saveListingRecord(userId: string, data: ListingInputData) 
     await tx.query(
       `insert into listings (id,slug,user_id,store_id,category_id,title,description,price,currency,status,city,district,
         neighborhood,lat,lng,images,attrs,phone_override,expires_at,approved_at,listing_no,client_key)
-       values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16::jsonb,$17::jsonb,$18,now()+interval '30 days',
+       values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16::jsonb,$17::jsonb,$18,now()+make_interval(days=>$21),
          case when $10::text = 'ACTIVE' then now() end,$19::bigint,$20)`,
       [id, slug, userId, data.storeId || null, data.categoryId, data.title, data.description, data.price, currency, next, data.city, data.district,
         data.neighborhood || null, saveLat, saveLng, JSON.stringify(data.images), JSON.stringify(attrs), phoneOverride, listingNo,
-        data.clientKey ?? null],
+        data.clientKey ?? null,duration],
     );
     await tx.query("insert into price_history (listing_id,price) values ($1,$2)", [id, data.price]);
     return next;

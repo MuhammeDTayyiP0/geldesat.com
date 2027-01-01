@@ -42,6 +42,7 @@ function mapUser(x: Record<string, unknown>) {
     created_at: ts(x.created_at),
     last_seen_at: tsOrNull(x.last_seen_at),
     banned_at: tsOrNull(x.banned_at),
+    ban_until: tsOrNull(x.studio_ban_until),
     ban_reason: strOrNull(x.ban_reason),
     deletion_requested_at: tsOrNull(x.deletion_requested_at),
     listing_count: num(x.listing_count),
@@ -55,7 +56,7 @@ export type AdminUserRow = ReturnType<typeof mapUser>;
 
 const USER_SELECT = `
   p.user_id, p.display_name, p.phone, p.city, p.role, p.admin_scope, p.avatar_url, p.created_at, p.last_seen_at,
-  p.banned_at, p.ban_reason, p.deletion_requested_at,
+  p.banned_at, p.studio_ban_until, p.ban_reason, p.deletion_requested_at,
   u.email, u."emailVerified" as email_verified,
   (select count(*) from listings l where l.user_id = p.user_id) as listing_count,
   (select count(*) from listings l where l.user_id = p.user_id and ${liveSql()}) as active_count,
@@ -337,7 +338,7 @@ export const adminSetUserRole = createServerFn({ method: "POST" })
 /** Suspend: no sign-in, sessions ended, live and pending listings hidden until the ban is lifted. */
 export const adminBanUser = createServerFn({ method: "POST" })
   .middleware([adminMiddleware])
-  .validator(z.object({ userId: z.string().max(200), reason: z.string().trim().min(3).max(300) }))
+  .validator(z.object({ userId: z.string().max(200), days:z.number().int().min(1).max(365).optional(), reason: z.string().trim().min(3).max(300) }))
   .handler(async ({ context, data }) => {
     if (data.userId === context.adminId) throw new Error("Kendi hesabınızı askıya alamazsınız.");
     const sql = await getSql();
@@ -347,7 +348,7 @@ export const adminBanUser = createServerFn({ method: "POST" })
       const cur = (await tx.query<{ role: string }>("select role from profiles where user_id = $1 for update", [data.userId]))[0];
       if (!cur) throw new Error("Kullanıcı bulunamadı.");
       if (cur.role === "ADMIN") throw new Error("Yönetici hesabı askıya alınamaz. Önce rolünü üyeye çevirin.");
-      await tx.query("update profiles set banned_at = coalesce(banned_at, now()), ban_reason = $2 where user_id = $1", [data.userId, data.reason]);
+      await tx.query("update profiles set banned_at = coalesce(banned_at, now()), ban_reason = $2,studio_ban_until=now()+make_interval(days=>$3) where user_id = $1", [data.userId, data.reason,data.days??null]);
       const rows = await tx.query<{ id: string }>(
         `update listings set status_before_ban = status, status = 'INACTIVE', updated_at = now()
          where user_id = $1 and status in ('ACTIVE','PENDING') and status_before_ban is null
@@ -360,7 +361,7 @@ export const adminBanUser = createServerFn({ method: "POST" })
     });
     disconnectUserStreams(data.userId);
     clearCatalogCache();
-    await audit(sql, context.adminId, "user.ban", "user", data.userId, `${t.display_name} askıya alındı — ${data.reason}`, { hiddenListings: hidden });
+    await audit(sql, context.adminId, "user.ban", "user", data.userId, `${t.display_name} askıya alındı — ${data.reason}`, { hiddenListings: hidden, days:data.days });
     return { ok: true as const, hiddenListings: hidden };
   });
 
@@ -379,7 +380,7 @@ export const adminUnbanUser = createServerFn({ method: "POST" })
         )
       )[0];
       if (!cur?.banned_at) throw new Error("Bu hesap zaten askıda değil.");
-      await tx.query("update profiles set banned_at = null, ban_reason = null where user_id = $1", [data.userId]);
+      await tx.query("update profiles set banned_at = null, studio_ban_until=null, ban_reason = null where user_id = $1", [data.userId]);
       if (!data.restoreListings || cur.deletion_requested_at) {
         if (!data.restoreListings) {
           await tx.query("update listings set status_before_ban = null where user_id = $1", [data.userId]);

@@ -179,3 +179,7 @@ export async function sendMessageDigestMail(input: {
   const text = `Merhaba ${input.name},\n\nSiz yokken gelen mesajlar:\n\n${lines.join("\n")}\n\nMesajlarınızı okuyun: ${input.inboxUrl}\n\nBu e-postaları kapatmak için: ${input.settingsUrl}\n— GeldeSat`;
   await send(input.to, subject, html, text);
 }
+
+export function sendStudioTest(to:string,title:string,body:string){
+ return send(to,'[Test] '+title,'<p>'+escapeHtml(body).replaceAll('\n','<br>')+'</p>',body)
+}

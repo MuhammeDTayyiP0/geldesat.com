@@ -1,3 +1,5 @@
+import {usePrioritized} from "@/studio/view";
+import {HomeOrder} from "@/studio/Public";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { ChevronRight, Clock, LocateFixed, MapPin, Sparkles } from "lucide-react";
 import { useEffect, useState } from "react";
@@ -101,7 +103,7 @@ function Home() {
   const showcase = rails.featured.some((l) => l.images.length);
   return (
     <div className="mx-auto max-w-6xl px-4">
-      <section className="pt-4 sm:pt-6">
+      <HomeOrder><section className="pt-4 sm:pt-6">
         <div className="mb-3 flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
           <h1 className="text-2xl font-bold tracking-tight text-brand sm:text-3xl">Ne arıyorsunuz?</h1>
           <p className="text-sm text-muted">
@@ -111,7 +113,7 @@ function Home() {
         <AutocompleteSearchBar className="z-30 md:hidden" />
       </section>
 
-      <CategoryStrip roots={cats.roots} counts={cats.counts} />
+      <CategoryStrip roots={usePrioritized(cats.roots)} counts={cats.counts} />
 
       {discovery && showcase ? <Showcase title="Vitrin" items={rails.featured} /> : null}
       {discovery && city ? <NearbyRail /> : null}
@@ -132,7 +134,7 @@ function Home() {
       {!discovery || !city ? <NearbyRail /> : null}
       <RecentRail />
 
-      <LatestFeed initial={rails.latest} pages={rails.latestPages} />
+      <LatestFeed initial={rails.latest} pages={rails.latestPages} /></HomeOrder>
     </div>
   );
 }

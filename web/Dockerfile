@@ -10,7 +10,9 @@ ARG VITE_GOOGLE_AUTH_ENABLED=false
 ENV VITE_GOOGLE_AUTH_ENABLED=$VITE_GOOGLE_AUTH_ENABLED
 RUN npm run build && npm prune --omit=dev
 
+FROM postgres:16-bookworm AS pgtools
 FROM node:22-bookworm-slim
+COPY --from=pgtools /usr/lib/postgresql/16/bin/pg_dump /usr/lib/postgresql/16/bin/pg_restore /usr/local/bin/
 WORKDIR /app
 ENV NODE_ENV=production
 ENV HOST=0.0.0.0
@@ -19,7 +21,9 @@ ENV NITRO_HOST=0.0.0.0
 ENV NITRO_PORT=3000
 # fonts-dejavu-core: sharp/librsvg needs a real font for the photo watermark text.
 RUN apt-get update \
-  && apt-get install -y --no-install-recommends ca-certificates fonts-dejavu-core \
+  && apt-get install -y --no-install-recommends ca-certificates fonts-dejavu-core libpq5 liblz4-1 libzstd1 libxml2 \
+  && pg_dump --version && pg_restore --version \
+  && install -d -o node -g node -m 700 /var/backups/geldesat \
   && rm -rf /var/lib/apt/lists/*
 COPY --from=build /app/package.json /app/package-lock.json ./
 COPY --from=build /app/node_modules ./node_modules

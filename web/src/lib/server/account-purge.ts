@@ -39,6 +39,13 @@ export async function purgeUserData(
     await tx.query("delete from seller_follows where follower_id=$1 or seller_id=$1", [userId]);
     await tx.query("delete from store_applications where user_id=$1", [userId]);
     await tx.query("delete from credit_ledger where user_id=$1", [userId]);
+    await tx.query("update studio_purchase set referrer=null,reward=0 where referrer=$1",[userId]);
+    await tx.query("update studio_records set enabled=false,fields=fields-'referrer'-'reward',revision=revision+1 where fields->>'referrer'=$1",[userId]);
+    await tx.query("delete from studio_versions where snapshot->'fields'->>'referrer'=$1",[userId]);
+    await tx.query("delete from studio_cases where user_id=$1", [userId]);
+    await tx.query("delete from studio_purchase where user_id=$1", [userId]);
+    await tx.query("delete from studio_versions where snapshot->'fields'->>'user'=$1", [userId]);
+    await tx.query("delete from studio_records where fields->>'user'=$1", [userId]);
     await tx.query("delete from credit_orders where user_id=$1", [userId]);
     await tx.query("delete from boosts where user_id=$1", [userId]);
     await tx.query("delete from phone_reveals where viewer_id=$1", [userId]);

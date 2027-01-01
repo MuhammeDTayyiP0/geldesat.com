@@ -1,3 +1,4 @@
+import {checkPost} from "./studio-rules";
 import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
 import { authMiddleware } from "@/lib/auth/middleware";
@@ -67,7 +68,8 @@ export async function myConversation(sql: Sql, conversationId: string, userId: s
 const otherOf = (conv: Conv, userId: string) => (conv.buyer_id === userId ? conv.seller_id : conv.buyer_id);
 const sideOf = (conv: Conv, userId: string) => (conv.buyer_id === userId ? "buyer" : "seller");
 
-async function assertCanMessage(sql: Sql, from: string, to: string) {
+async function assertCanMessage(sql: Sql, from: string, to: string, text="") {
+  await checkPost(sql,from,"Mesaj",text);
   const [closedRows, blocked] = await Promise.all([
     sql.query<{ user_id: string; closed: boolean }>(
       `select user_id, (deletion_requested_at is not null or banned_at is not null) as closed
@@ -200,7 +202,7 @@ export const startConversation = createServerFn({ method: "POST" })
     );
     if (!listing[0] || listing[0].status !== "ACTIVE") throw new Error("İlan bulunamadı");
     if (listing[0].user_id === context.userId) throw new Error("Kendi ilanınıza mesaj gönderemezsiniz.");
-    await assertCanMessage(sql, context.userId, listing[0].user_id);
+    await assertCanMessage(sql, context.userId, listing[0].user_id,data.content);
     const conv = await sql.transaction(async (tx) => {
       const rows = await tx.query<Conv>(
         `insert into conversations (id, listing_id, buyer_id, seller_id) values ($1,$2,$3,$4)
@@ -231,7 +233,7 @@ export const sendMessage = createServerFn({ method: "POST" })
     rateLimit(`msg:${context.userId}`, 40, 60_000);
     const sql = await getSql();
     const conv = await myConversation(sql, data.conversationId, context.userId);
-    await assertCanMessage(sql, context.userId, otherOf(conv, context.userId));
+    await assertCanMessage(sql, context.userId, otherOf(conv, context.userId),data.content);
     return deliver(sql, conv, context.userId, { content: data.content.trim(), replyTo: data.replyTo, clientId: data.clientId });
   });
 
@@ -1050,6 +1052,7 @@ export const editMessage = createServerFn({ method: "POST" })
   .handler(async ({ context, data }) => {
     rateLimit(`chat-edit:${context.userId}`, 30, 60_000);
     const sql = await getSql();
+    await checkPost(sql,context.userId,"Mesaj",data.content);
     const result = await sql.transaction(async (tx) => {
       const rows = await tx.query<{
         id: string;

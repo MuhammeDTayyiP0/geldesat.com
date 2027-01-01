@@ -1,3 +1,4 @@
+import {useSearchEvent} from "@/studio/view";
 import { listingsHeading } from "@/lib/seo";
 import { Pagination } from "@/components/listing/Pagination";
 import { useModalPanel } from "@/lib/use-modal-panel";
@@ -109,6 +110,7 @@ function SearchPage() {
     categoryRoots,
   } = Route.useLoaderData();
   const nav = useNavigate();
+  useSearchEvent(search.q,search.city,result.total,Object.keys(search).filter(k=>!["q","city","page"].includes(k)&&Boolean(search[k as keyof typeof search])).sort().join(",").slice(0,80));
 
   const [view, setView] = useViewPreference();
   const [mobileFilterOpen, setMobileFilterOpen] = useState(false);

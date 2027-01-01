@@ -499,6 +499,9 @@ export const adminSystemInfo = createServerFn({ method: "GET" })
     const counts = Object.fromEntries(countEntries) as Record<string, number>;
     const env = (key: string) => Boolean(process.env[key]?.trim());
     const mem = process.memoryUsage();
+    const {loadavg, availableParallelism} = await import("node:os");
+    const {statfs} = await import("node:fs/promises");
+    const disk = await statfs(process.cwd()).catch(()=>null);
     const [pending] = await sql.query<{n:number}>("select count(*)::int as n from media_cleanup where attempts>0 or due_at<=now()");
     const storage = await mediaStorageCheck(sql);
     const lastRun = await getAppConfig<{ok:boolean;results:Record<string,string>} | null>("cron_last_result", null);
@@ -525,6 +528,10 @@ export const adminSystemInfo = createServerFn({ method: "GET" })
         env: process.env.NODE_ENV ?? "development",
         uptime: Math.round(process.uptime()),
         rss: mem.rss,
+        processors:availableParallelism(),
+        load:loadavg()[0],
+        free:disk?disk.bavail*disk.bsize:null,
+        total:disk?disk.blocks*disk.bsize:null,
         heapUsed: mem.heapUsed,
       },
     };

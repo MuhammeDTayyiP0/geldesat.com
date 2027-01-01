@@ -1,3 +1,4 @@
+import {activeRules,checkPost} from "./studio-rules";
 import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
 import { authMiddleware } from "@/lib/auth/middleware";
@@ -237,6 +238,7 @@ export const setListingStatus = createServerFn({ method: "POST" })
       if (!isAdmin) {
         assertOwnerStatus(data.status, { status: cur.status, approved: Boolean(cur.approved_at), expired });
       }
+      if (!isAdmin && (data.status === "ACTIVE" || data.status === "PENDING")) await checkPost(tx,cur.user_id,"İlan");
       const wasCounted = !expired && (cur.status === "ACTIVE" || cur.status === "PENDING");
       if (!wasCounted && (data.status === "ACTIVE" || (data.status === "PENDING" && !expired))) {
         await assertCapacity(tx,cur.user_id,1);
@@ -244,14 +246,14 @@ export const setListingStatus = createServerFn({ method: "POST" })
 
       const rejectReason = data.status === "REJECTED" ? (data.reason?.trim() || "İlanınız yönetim ve yayın politikalarımıza uygun bulunmadı.") : null;
       const approval = isAdmin && data.status === "ACTIVE" ? "now()" : isAdmin && data.status === "REJECTED" ? "null" : "approved_at";
-      const expiry = isAdmin && data.status === "ACTIVE" ? "greatest(coalesce(expires_at, now()), now() + interval '30 days')" : "expires_at";
+      const expiry = isAdmin && data.status === "ACTIVE" ? "greatest(coalesce(expires_at, now()), now() + make_interval(days=>$4))" : "expires_at";
       await tx.query(
         `update listings
          set status=$2, approved_at=${approval}, expires_at=${expiry},
              rejection_reason=case when $2::text = 'REJECTED' then $3 when $2::text in ('ACTIVE','PENDING') then null else rejection_reason end,
              status_before_ban=null, updated_at=now()
          where id=$1`,
-        [data.id, data.status, rejectReason],
+        [data.id, data.status, rejectReason,...(expiry==="expires_at"?[]:[Number((await activeRules(tx,cur.user_id)).find(r=>r.kind==="policy")?.fields.days??30)])],
       );
       return { cur, isOwner, rejectReason };
     });
@@ -878,6 +880,9 @@ export async function bulkImportListingsRecord(
   const inserted = await sql.transaction(async (tx) => {
     await lockListingOwner(tx, userId);
     await assertCapacity(tx, userId, validRows.length);
+    const configured = await activeRules(tx,userId);
+    const duration = await checkPost(tx,userId,"İlan","","",0,validRows.length,configured);
+    for (const row of validRows) await checkPost(tx,userId,"İlan",row.title+" "+row.description,row.categoryId,0,0,configured);
     let firstClaimed = false;
     if (!isAdmin && mode === "first_free") {
       firstClaimed = Boolean(
@@ -951,7 +956,7 @@ export async function bulkImportListingsRecord(
       `insert into listings (id,slug,user_id,store_id,category_id,title,description,price,currency,status,city,district,
         neighborhood,lat,lng,images,attrs,expires_at,approved_at,listing_no)
        select v.id, v.slug, $1, $2, v.category_id, v.title, v.description, v.price, v.currency, v.status, v.city, v.district,
-         v.neighborhood, null, null, '[]'::jsonb, '{}'::jsonb, now()+interval '30 days',
+         v.neighborhood, null, null, '[]'::jsonb, '{}'::jsonb, now()+make_interval(days=>$15),
          case when v.status = 'ACTIVE' then now() end, v.listing_no::bigint
        from unnest(
          $3::text[], $4::text[], $5::text[], $6::text[], $7::text[], $8::numeric[],
@@ -971,7 +976,7 @@ export async function bulkImportListingsRecord(
         cities,
         districts,
         neighborhoods,
-        listingNos,
+        listingNos, duration,
       ],
     );
     await tx.query(

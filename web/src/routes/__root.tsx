@@ -1,3 +1,4 @@
+import {StudioPublic} from "@/studio/Public";
 import { toast } from "sonner";
 import { takeFlash } from "@/lib/flash";
 import { createRootRoute, HeadContent, Outlet, Scripts, useRouterState } from "@tanstack/react-router";
@@ -154,7 +155,7 @@ function Shell() {
   }
 
   return (
-    <div className={isChatThread ? "flex app-chat-shell flex-col overflow-hidden" : isChat ? "flex h-dvh flex-col overflow-hidden" : "flex min-h-dvh flex-1 flex-col"}>
+    <StudioPublic><div className={isChatThread ? "flex app-chat-shell flex-col overflow-hidden" : isChat ? "flex h-dvh flex-col overflow-hidden" : "flex min-h-dvh flex-1 flex-col"}>
       <a href="#icerik" className="sr-only focus:not-sr-only focus:fixed focus:left-3 focus:top-3 focus:z-[100] focus:rounded-md focus:bg-surface focus:px-3 focus:py-2 focus:text-sm focus:font-semibold focus:shadow-lg">
         İçeriğe atla
       </a>
@@ -169,7 +170,7 @@ function Shell() {
       {compareEnabled ? <CompareBar /> : null}
       {hideBottomNav ? null : <BottomNav />}
       <Toaster position="top-center" richColors theme={theme} />
-    </div>
+    </div></StudioPublic>
   );
 }
 
