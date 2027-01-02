@@ -10,6 +10,10 @@ export function Field({
   type = "text",
   required,
   hint,
+  minLength,
+  maxLength,
+  min,
+  max,
 }: {
   name: string;
   label: string;
@@ -18,6 +22,10 @@ export function Field({
   type?: string;
   required?: boolean;
   hint?: string;
+  minLength?: number;
+  maxLength?: number;
+  min?: number;
+  max?: number;
 }) {
   const common = { name, required, defaultValue: String(value ?? ""), placeholder: hint };
   return (
@@ -32,9 +40,17 @@ export function Field({
           ))}
         </select>
       ) : type === "area" ? (
-        <textarea rows={4} {...common} />
+        <textarea rows={4} minLength={minLength} maxLength={maxLength} {...common} />
       ) : (
-        <input type={type} step={type === "number" ? "any" : undefined} {...common} />
+        <input
+          type={type}
+          min={min}
+          max={max}
+          minLength={minLength}
+          maxLength={maxLength}
+          step={type === "number" ? "any" : undefined}
+          {...common}
+        />
       )}
     </label>
   );

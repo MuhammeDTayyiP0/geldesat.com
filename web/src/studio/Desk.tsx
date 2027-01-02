@@ -11,6 +11,18 @@ import {
   LayoutGrid,
   Rows3,
   ImageOff,
+  ClipboardCheck,
+  Timer,
+  FolderTree,
+  Trash2,
+  StickyNote,
+  Send,
+  Wallet,
+  ShieldCheck,
+  Monitor,
+  Ban,
+  MailCheck,
+  UserRoundX,
 } from "lucide-react";
 import {
   adminListListings,
@@ -28,7 +40,9 @@ import { risks, getTrash, archive, inbox, reply, invoiceNumber } from "@/lib/ser
 import { permitted, scopeNames, type Scope } from "@/lib/admin-access";
 import { rootKey, fold, date, number, money, badgeNames, pages, type Board } from "./core";
 import { useSpace, useTask } from "./session";
-import { Select, Empty, Modal, Face, Tag, Wait, Table } from "./widgets";
+import { Select, Empty, Face, Tag, Wait, Table } from "./widgets";
+import { ListingPreview, MemberPreview } from "./RecordPreview";
+import { Actions, Block, EditForm, RecordDialog, RecordView } from "./Record";
 import { Field, Details, Save, Facts, Tick, type Row } from "./forms";
 
 const str = (r: Row, k: string) => String(r[k] ?? "");
@@ -238,7 +252,7 @@ export default function Manager({ page, term }: { page: Board; term: string }) {
     ads = queue || page === "listings";
   const [grid, layout] = useState(queue),
     [pos, go] = useState(1),
-    [focus, set] = useState<Row | null>(null);
+    [selection, set] = useState<Row | null>();
   const [input, type] = useState(term),
     [q, search] = useState(term);
   const choices = filters[page],
@@ -261,6 +275,11 @@ export default function Manager({ page, term }: { page: Board; term: string }) {
   useEffect(() => {
     if (data && pos > data.pages) go(data.pages);
   }, [pos, data]);
+  // A dashboard or report link can name an exact listing. Never open a fuzzy title match.
+  const focus =
+    selection === undefined && ads && term && q === term
+      ? data?.rows.find((row) => String(row.listing_no) === term)
+      : selection;
   const [first, middle, last] = heads[page],
     close = () => set(null);
   const sortBy: Record<string, string> = { newest: "En yeni", oldest: "En eski" };
@@ -419,11 +438,20 @@ export default function Manager({ page, term }: { page: Board; term: string }) {
             </div>
           )}
           {focus && (
-            <Modal name={Object.keys(focus).length ? pages[page] : "Yeni kayıt"} side close={close}>
-              <div className="sky-pad sky-stack">
-                <Inspector page={page} row={focus} result={data} close={close} />
-              </div>
-            </Modal>
+            <RecordDialog
+              name={
+                page === "users"
+                  ? "Üye yönetimi"
+                  : ads || page === "risks"
+                    ? "İlan yönetimi"
+                    : Object.keys(focus).length
+                      ? pages[page]
+                      : "Yeni kayıt · " + pages[page]
+              }
+              close={close}
+            >
+              <Inspector page={page} row={focus} result={data} close={close} />
+            </RecordDialog>
           )}
         </>
       )}
@@ -453,10 +481,12 @@ function Inspector({
   if (page === "users") return <Person userId={id} close={close} />;
   if (["pending", "listings", "risks"].includes(page))
     return (
-      <>
-        {page === "risks" && <Facts data={{ Risk: r.score, Sinyaller: t("reasons") }} />}
-        <Listing id={id} close={close} />
-      </>
+      <Listing
+        id={id}
+        close={close}
+        inspect={page !== "listings"}
+        risk={page === "risks" ? { Risk: r.score, Sinyaller: t("reasons") } : undefined}
+      />
     );
   return (
     <>
@@ -617,7 +647,7 @@ function Inspector({
       )}
       {page === "stores" && (
         <>
-          <Save
+          <EditForm
             submit={(f) =>
               business.adminSaveStore({
                 data: {
@@ -635,19 +665,27 @@ function Inspector({
             }
             after={close}
           >
-            {id ? (
-              <Facts data={{ Sahip: r.owner_name, "E-posta": r.owner_email }} />
-            ) : (
-              <Field name="owner" label="Sahibinin e-postası veya üye kodu" required />
-            )}
-            <Field name="name" label="Mağaza adı" value={r.name} required />
-            {plan}
-            <Field name="slug" label="Adres kısa adı" value={r.slug} />
-            <Field name="description" type="area" label="Açıklama" value={r.description} />
-            <Field name="city" label="Şehir" value={r.city} />
-            <Field name="phone" label="Telefon" value={r.phone} />
-            {!id && <Tick name="attach" label="Üyenin ilanlarını mağazaya bağla" on />}
-          </Save>
+            <Block title="Mağaza profili">
+              {id ? (
+                <Facts data={{ Sahip: r.owner_name, "E-posta": r.owner_email }} />
+              ) : (
+                <Field name="owner" label="Sahibinin e-postası veya üye kodu" required />
+              )}
+              <Field name="name" label="Mağaza adı" value={r.name} required />
+              <div className="sky-fields">
+                {plan}
+                <Field name="slug" label="Adres kısa adı" value={r.slug} />
+              </div>
+              <Field name="description" type="area" label="Açıklama" value={r.description} />
+            </Block>
+            <Block title="Mağaza iletişim bilgileri">
+              <div className="sky-fields">
+                <Field name="city" label="Şehir" value={r.city} />
+                <Field name="phone" label="Telefon" type="tel" value={r.phone} />
+              </div>
+              {!id && <Tick name="attach" label="Üyenin ilanlarını mağazaya bağla" on />}
+            </Block>
+          </EditForm>
           {id && (
             <Save
               title="Mağazayı sil"
@@ -730,7 +768,7 @@ function Inspector({
       )}
       {page === "pages" && (
         <>
-          <Save
+          <EditForm
             submit={(f) =>
               content.adminSavePage({
                 data: {
@@ -743,10 +781,14 @@ function Inspector({
             }
             after={close}
           >
-            <Field name="title" label="Başlık" value={r.title} required />
-            <Field name="slug" label="Adres kısa adı" value={r.slug} required />
-            <Field name="body" label="Metin" value={r.body} type="area" required />
-          </Save>
+            <Block title="Sayfa içeriği">
+              <div className="sky-fields">
+                <Field name="title" label="Başlık" value={r.title} required />
+                <Field name="slug" label="Adres kısa adı" value={r.slug} required />
+              </div>
+              <Field name="body" label="Metin" value={r.body} type="area" required />
+            </Block>
+          </EditForm>
           {id && (
             <Save
               danger
@@ -760,7 +802,7 @@ function Inspector({
       )}
       {page === "attributes" && (
         <>
-          <Save
+          <EditForm
             submit={(f) =>
               attributes.adminSaveAttribute({
                 data: {
@@ -778,28 +820,32 @@ function Inspector({
             }
             after={close}
           >
-            <Field name="name" label="Adı" value={r.name} required />
-            <Field
-              name="type"
-              label="Veri türü"
-              options={{
-                TEXT: "Metin",
-                NUMBER: "Sayı",
-                BOOLEAN: "Evet / Hayır",
-                SELECT: "Tek seçim",
-                MULTI: "Çoklu seçim",
-              }}
-              value={r.type}
-            />
-            <Field name="unit" label="Birim" value={r.unit} />
-            <Field
-              name="options"
-              label="Seçenekler · her satırda bir değer"
-              type="area"
-              value={(r.options as string[] | null)?.join("\n")}
-            />
-            {id && <Tick name="migrate" label="Mevcut değerleri de taşı" />}
-          </Save>
+            <Block title="Özellik tanımı">
+              <Field name="name" label="Adı" value={r.name} required />
+              <div className="sky-fields">
+                <Field
+                  name="type"
+                  label="Veri türü"
+                  options={{
+                    TEXT: "Metin",
+                    NUMBER: "Sayı",
+                    BOOLEAN: "Evet / Hayır",
+                    SELECT: "Tek seçim",
+                    MULTI: "Çoklu seçim",
+                  }}
+                  value={r.type}
+                />
+                <Field name="unit" label="Birim" value={r.unit} />
+              </div>
+              <Field
+                name="options"
+                label="Seçenekler · her satırda bir değer"
+                type="area"
+                value={(r.options as string[] | null)?.join("\n")}
+              />
+              {id && <Tick name="migrate" label="Mevcut değerleri de taşı" />}
+            </Block>
+          </EditForm>
           {id && (
             <Save
               danger
@@ -815,7 +861,7 @@ function Inspector({
         <>
           {id ? (
             <>
-              <Save
+              <EditForm
                 submit={(f) =>
                   catalog.adminUpdateCategory({
                     data: { id, name: f.name, slug: f.slug, icon: f.icon || null },
@@ -823,10 +869,14 @@ function Inspector({
                 }
                 after={close}
               >
-                <Field name="name" label="Adı" value={r.name} required />
-                <Field name="slug" label="Adres kısa adı" value={r.slug} />
-                <Field name="icon" label="Simge" value={r.icon} />
-              </Save>
+                <Block title="Kategori bilgileri">
+                  <Field name="name" label="Adı" value={r.name} required />
+                  <div className="sky-fields">
+                    <Field name="slug" label="Adres kısa adı" value={r.slug} />
+                    <Field name="icon" label="Simge" value={r.icon} />
+                  </div>
+                </Block>
+              </EditForm>
               <Details title="Kategoriyi taşı">
                 <Save
                   title="Taşı"
@@ -847,7 +897,7 @@ function Inspector({
               />
             </>
           ) : (
-            <Save
+            <EditForm
               title="Oluştur"
               submit={(f) =>
                 catalog.adminCreateCategories({
@@ -862,14 +912,16 @@ function Inspector({
               }
               after={close}
             >
-              <Category rows={result.tree!} />
-              <Field
-                name="names"
-                label="Kategori adları · her satırda bir ad"
-                type="area"
-                required
-              />
-            </Save>
+              <Block title="Yeni kategoriler">
+                <Category rows={result.tree!} />
+                <Field
+                  name="names"
+                  label="Kategori adları · her satırda bir ad"
+                  type="area"
+                  required
+                />
+              </Block>
+            </EditForm>
           )}
         </>
       )}
@@ -936,16 +988,26 @@ function Answer({ ticket, box, close }: { ticket: Row; box: Box; close: () => vo
     </Save>
   );
 }
-function Listing({ id, close }: { id: string; close: () => void }) {
+function Listing({
+  id,
+  close,
+  risk,
+  inspect,
+}: {
+  inspect: boolean;
+  id: string;
+  close: () => void;
+  risk?: Row;
+}) {
   const { scope } = useSpace(),
     { busy, run } = useTask();
   const result = useQuery({
     queryKey: [rootKey, "detail", scope, id],
     queryFn: () => adminListingDetail({ data: { id } }),
   });
-  const [index, select] = useState(0),
-    [reason, note] = useState(""),
-    [move, choose] = useState(false);
+  const [reason, note] = useState(""),
+    [move, choose] = useState(false),
+    [archiveReason, setArchiveReason] = useState("");
   const cats = useQuery({
     queryKey: [rootKey, "tree", scope],
     queryFn: () => catalog.adminCategoryTree(),
@@ -953,7 +1015,7 @@ function Listing({ id, close }: { id: string; close: () => void }) {
   });
   const data = result.data;
   if (!data) return <Wait query={result} />;
-  const { listing: l, seller } = data,
+  const { listing: l } = data,
     pending = l.status === "PENDING";
   type Action = Data<typeof adminListingsAction>["action"];
   function action(name: Action, days?: number, categoryId?: string) {
@@ -972,98 +1034,21 @@ function Listing({ id, close }: { id: string; close: () => void }) {
     });
   }
   return (
-    <>
-      {l.images.length > 0 && (
-        <div className="sky-photos">
-          <img src={l.images[index] || l.images[0]} alt={l.title} />
-          <div>
-            {l.images.map((url, i) => (
-              <button key={i} aria-pressed={i === index} onClick={() => select(i)}>
-                <img src={url} alt={"Fotoğraf " + (i + 1)} />
-              </button>
-            ))}
-          </div>
-        </div>
-      )}
-      <div>
-        <small>
-          #{l.listing_no} · {l.category_name}
-        </small>
-        <h2>{l.title}</h2>
-      </div>
-      <div className="sky-actions">
-        <h2>{money(l.price, l.currency)}</h2>
-        <Tag value={l.status} />
-        {l.city} {l.district}
-      </div>
-      <p className="sky-body">{l.description}</p>
-      <Facts data={l.attrs} />
-      <div className="sky-subject big">
-        <Face name={l.seller_name} src={seller?.avatar_url} />
-        <span>
-          <strong>{l.seller_name}</strong>
-          <small>
-            {seller?.listings_total} ilan · {seller?.reports_against} şikâyet
-          </small>
-        </span>
-        {seller?.banned && <Tag value="Engelli" />}
-      </div>
-      <Facts
-        data={{
-          Görüntülenme: l.view_count,
-          Favori: l.fav_count,
-          Mesaj: l.conversations,
-          Telefon: l.phone_reveals,
-          Yayın: date(l.created_at),
-          Gerekçe: l.rejection_reason,
-        }}
-      />
-      {!!data.reports.length && (
-        <Details title="Şikâyetler">
-          {data.reports.map((r) => (
-            <Facts key={r.id} data={{ Konu: r.reason, Açıklama: r.details, Durum: r.status }} />
-          ))}
-        </Details>
-      )}
-      <label className="sky-field">
-        Karar gerekçesi
-        <textarea
-          rows={2}
-          maxLength={400}
-          value={reason}
-          onChange={(e) => note(e.target.value)}
-          placeholder="Ret ve kaldırma işlemleri için gerekçe yazın"
-        />
-      </label>
-      <div className="sky-actions">
-        <button
-          className="sky-btn fill"
-          disabled={busy || l.status === "SOLD"}
-          onClick={() =>
-            run(
-              () => action(pending ? "approve" : l.status === "ACTIVE" ? "deactivate" : "activate"),
-              l.status === "ACTIVE" ? "Bu ilan yayından kaldırılsın mı?" : undefined,
-              undefined,
-              close,
-            )
-          }
-        >
-          <Check />
-          {pending ? "Onayla" : l.status === "ACTIVE" ? "Yayından kaldır" : "Yayınla"}
-        </button>
-        {["PENDING", "ACTIVE", "INACTIVE"].includes(l.status) && (
-          <button
-            className="sky-btn danger"
-            disabled={busy || reason.trim().length < 3}
-            onClick={() => run(() => action("reject"), "Bu ilan reddedilsin mi?", undefined, close)}
-          >
-            Reddet
-          </button>
-        )}
-      </div>
-      <Details title="İlanı düzenle">
-        <Save
-          submit={(f) =>
+    <RecordView
+      inspect={inspect}
+      working={busy}
+      preview={(draft) => <ListingPreview data={data} draft={draft} />}
+      edit={
+        permitted(scope, "moderation") && {
+          initial: {
+            title: l.title,
+            description: l.description,
+            price: String(l.price),
+            currency: ["USD", "EUR"].includes(l.currency) ? l.currency : "TRY",
+            city: l.city ?? "",
+            district: l.district ?? "",
+          },
+          submit: (f) =>
             adminUpdateListing({
               data: {
                 id,
@@ -1074,63 +1059,207 @@ function Listing({ id, close }: { id: string; close: () => void }) {
                 price: +f.price,
                 currency: f.currency as "TRY" | "USD" | "EUR",
               },
-            })
-          }
-          after={close}
-        >
-          <Field name="title" label="Başlık" value={l.title} required />
-          <Field name="description" label="Açıklama" type="area" value={l.description} required />
-          <Field name="price" label="Fiyat" type="number" value={l.price} required />
-          <Field name="currency" label="Birim" value={l.currency} options={["TRY", "USD", "EUR"]} />
-          <Field name="city" label="İl" value={l.city} />
-          <Field name="district" label="İlçe" value={l.district} />
-        </Save>
-      </Details>
-      <Details title="Vitrin ve yayın süresi">
-        <Save submit={(f) => action(f.action as Action, +f.days)} title="Uygula" after={close}>
-          <Field
-            name="action"
-            label="İşlem"
-            options={{
-              feature: "Vitrine al",
-              unfeature: "Vitrinden çıkar",
-              extend: "Süreyi uzat",
-              sold: "Satıldı olarak işaretle",
-            }}
-          />
-          <Field name="days" label="Süre (gün)" value="7" type="number" />
-        </Save>
-      </Details>
-      {!move ? (
-        <button className="sky-btn" onClick={() => choose(true)}>
-          Kategoriyi değiştir
-        </button>
-      ) : cats.data ? (
-        <Save title="Taşı" submit={(f) => action("move", undefined, f.target)} after={close}>
-          <Field
-            name="target"
-            label="Yeni kategori"
-            options={Object.fromEntries(cats.data.categories.map((c) => [c.id, c.name]))}
-          />
-        </Save>
-      ) : (
-        <Wait query={cats} />
-      )}
-      <button
-        className="sky-btn danger"
-        disabled={busy || reason.trim().length < 2}
-        onClick={() =>
-          run(
-            () => archive({ data: { id, restore: false, reason } }),
-            "İlan çöp kutusuna taşınsın mı?",
-            undefined,
-            close,
-          )
+            }),
+          after: close,
         }
-      >
-        Çöp kutusuna taşı
-      </button>
-    </>
+      }
+      view={
+        <>
+          {risk && (
+            <Block title="Risk analizi">
+              <Facts data={risk} />
+            </Block>
+          )}
+
+          <Block title="İlan açıklaması">
+            <p className="sky-body">{l.description}</p>
+            {Object.keys(l.attrs ?? {}).length > 0 && <Facts data={l.attrs} />}
+          </Block>
+          <Block title="Yayın bilgileri">
+            <Facts
+              data={{
+                Kategori: data.path.map((c) => c.name).join(" › ") || l.category_name,
+                Yayın: date(l.created_at),
+                Güncelleme: date(l.updated_at),
+                "Bitiş tarihi": l.expires_at && date(l.expires_at),
+                "Vitrin bitişi": l.featured_until && date(l.featured_until),
+                "Telefon görüntüleme": l.phone_reveals,
+                Gerekçe: l.rejection_reason,
+              }}
+            />
+          </Block>
+          {!!data.reports.length && (
+            <Details title="Şikâyetler">
+              {data.reports.map((r) => (
+                <Facts key={r.id} data={{ Konu: r.reason, Açıklama: r.details, Durum: r.status }} />
+              ))}
+            </Details>
+          )}
+        </>
+      }
+
+      manage={
+        permitted(scope, "moderation") && (
+          <Actions
+            items={[
+              {
+                label: "Yayın kararı",
+                icon: ClipboardCheck,
+                body: (
+                  <>
+                    <label className="sky-field">
+                      Karar gerekçesi
+                      <textarea
+                        rows={2}
+                        maxLength={400}
+                        value={reason}
+                        onChange={(e) => note(e.target.value)}
+                        placeholder="Kararınızın nedenini yazın"
+                      />
+                      <small>Ret için en az 3 karakter girin. ({reason.length}/400)</small>
+                    </label>
+                    <div className="sky-actions">
+                      <button
+                        className="sky-btn fill"
+                        disabled={busy || l.status === "SOLD"}
+                        onClick={() =>
+                          run(
+                            () =>
+                              action(
+                                pending
+                                  ? "approve"
+                                  : l.status === "ACTIVE"
+                                    ? "deactivate"
+                                    : "activate",
+                              ),
+                            l.status === "ACTIVE" ? "Bu ilan yayından kaldırılsın mı?" : undefined,
+                            undefined,
+                            close,
+                          )
+                        }
+                      >
+                        <Check />
+                        {pending ? "Onayla" : l.status === "ACTIVE" ? "Yayından kaldır" : "Yayınla"}
+                      </button>
+                      {["PENDING", "ACTIVE", "INACTIVE"].includes(l.status) && (
+                        <button
+                          className="sky-btn danger"
+                          disabled={busy || reason.trim().length < 3}
+                          onClick={() =>
+                            run(() => action("reject"), "Bu ilan reddedilsin mi?", undefined, close)
+                          }
+                        >
+                          Reddet
+                        </button>
+                      )}
+                    </div>
+                  </>
+                ),
+              },
+              {
+                label: "Vitrin ve süre",
+                icon: Timer,
+                body: (
+                  <>
+                    <Save
+                      submit={(f) => action(f.action as Action, +f.days)}
+                      title="Uygula"
+                      after={close}
+                    >
+                      <Field
+                        name="action"
+                        label="İşlem"
+                        options={{
+                          feature: "Vitrine al",
+                          unfeature: "Vitrinden çıkar",
+                          extend: "Süreyi uzat",
+                          sold: "Satıldı olarak işaretle",
+                        }}
+                      />
+                      <Field
+                        name="days"
+                        label="Süre (gün)"
+                        min={1}
+                        max={365}
+                        value="7"
+                        type="number"
+                      />
+                    </Save>
+                  </>
+                ),
+              },
+              {
+                label: "Kategori",
+                icon: FolderTree,
+                onSelect: () => choose(true),
+                body: (
+                  <>
+                    <p>Mevcut kategori · {l.category_name}</p>
+                    {cats.data ? (
+                      <Save
+                        title="Taşı"
+                        submit={(f) => action("move", undefined, f.target)}
+                        after={close}
+                      >
+                        <Field
+                          name="target"
+                          label="Yeni kategori"
+                          required
+                          options={{
+                            "": "Kategori seçin",
+                            ...Object.fromEntries(
+                              cats.data.categories
+                                .filter((c) => c.id !== l.category_id)
+                                .map((c) => [c.id, c.name]),
+                            ),
+                          }}
+                        />
+                      </Save>
+                    ) : (
+                      <Wait query={cats} />
+                    )}
+                  </>
+                ),
+              },
+              {
+                label: "Çöp kutusu",
+                icon: Trash2,
+                danger: true,
+                body: (
+                  <>
+                    <p>İlan yayından kalkar. Çöp kutusundan geri yükleyebilirsiniz.</p>
+                    <label className="sky-field">
+                      Kaldırma gerekçesi
+                      <textarea
+                        rows={3}
+                        maxLength={400}
+                        value={archiveReason}
+                        onChange={(e) => setArchiveReason(e.target.value)}
+                        placeholder="En az 2 karakter girin"
+                      />
+                    </label>
+                    <button
+                      className="sky-btn danger"
+                      disabled={busy || archiveReason.trim().length < 2}
+                      onClick={() =>
+                        run(
+                          () => archive({ data: { id, restore: false, reason: archiveReason } }),
+                          "İlan çöp kutusuna taşınsın mı?",
+                          undefined,
+                          close,
+                        )
+                      }
+                    >
+                      Çöp kutusuna taşı
+                    </button>
+                  </>
+                ),
+              },
+            ]}
+          />
+        )
+      }
+    />
   );
 }
 function Person({ userId, close }: { userId: string; close: () => void }) {
@@ -1145,246 +1274,324 @@ function Person({ userId, close }: { userId: string; close: () => void }) {
   const u = d.user,
     reason = <Field name="reason" label="Gerekçe" type="area" required />;
   return (
-    <>
-      <div className="sky-subject big">
-        <Face name={u.display_name} src={u.avatar_url} />
-        <span>
-          <h2>{u.display_name}</h2>
-          <small>{u.email}</small>
-        </span>
-        <Tag value={u.banned_at ? "Engelli" : u.role} />
-      </div>
-      <Facts
-        data={{
-          "Üye kodu": userId,
-          Telefon: u.phone,
-          Şehir: u.city,
-          Kayıt: date(u.created_at),
-          "Son görülme": u.last_seen_at && date(u.last_seen_at),
-          İlan: u.listing_count,
-          Mağaza: u.store_name,
-          Engel: u.ban_reason,
-          Bitiş: u.ban_until && date(u.ban_until),
-          Yetki: u.role === "ADMIN" ? scopeNames[u.scope] : null,
-        }}
-      />
-      {permitted(scope, "support") && (
+    <RecordView
+      preview={(draft) => <MemberPreview user={u} draft={draft} />}
+      edit={
+        owner && {
+          initial: {
+            display_name: u.display_name,
+            phone: u.phone ?? "",
+            bio: u.bio ?? "",
+            city: u.city ?? "",
+            district: u.district ?? "",
+          },
+          submit: (f) =>
+            members.adminUpdateUser({
+              data: {
+                userId,
+                display_name: f.display_name,
+                city: f.city,
+                district: f.district,
+                phone: f.phone,
+                bio: f.bio,
+              },
+            }),
+          after: close,
+        }
+      }
+      view={
         <>
-          <Details title="Yönetici notu">
-            <Save
-              submit={(f) => members.adminSetUserNote({ data: { userId, note: f.note } })}
-              after={close}
-            >
-              <Field name="note" label="Özel not" type="area" value={u.admin_note} />
-            </Save>
-          </Details>
-          <Details title="Bildirim gönder">
-            <Save
-              submit={(f) =>
-                members.adminNotifyUser({ data: { userId, title: f.title, body: f.body } })
-              }
-              title="Gönder"
-              question={u.display_name + " adlı üyeye bildirim gönderilsin mi?"}
-            >
-              <Field name="title" label="Başlık" required />
-              <Field name="body" label="Mesaj" type="area" required />
-            </Save>
-          </Details>
-          <Details title="İlanlar ve değerlendirmeler">
-            <Table
-              rows={d.listings.map((l) => ({
-                No: l.listing_no,
-                İlan: l.title,
-                Fiyat: money(l.price, l.currency),
-                Durum: badgeNames[l.status],
-              }))}
+          <Block title="Üye bilgileri">
+            <Facts
+              data={{
+                "Üye kodu": userId,
+                Telefon: u.phone,
+                Konum: owner ? [u.city, u.district].filter(Boolean).join(" / ") : u.city,
+                "E-posta": owner ? (u.email_verified ? "Doğrulandı" : "Doğrulanmadı") : null,
+                Kayıt: date(u.created_at),
+                "Son görülme": u.last_seen_at && date(u.last_seen_at),
+                İlan: u.listing_count,
+                Mağaza: u.store_name,
+                Engel: u.ban_reason,
+                Bitiş: u.ban_until && date(u.ban_until),
+                Yetki: u.role === "ADMIN" ? scopeNames[u.scope] : null,
+              }}
             />
-            <Table
-              rows={d.reviews.map((r) => ({
-                Yazan: r.reviewer_name,
-                Yorum: r.comment,
-                Puan: r.rating,
-              }))}
-            />
-            <Table rows={d.reportsAgainst.map((r) => ({ Şikâyet: r.reason, İlan: r.title }))} />
-          </Details>
+
+            {owner && u.bio && <p className="sky-body">{u.bio}</p>}
+          </Block>
+          {permitted(scope, "support") && (
+            <>
+              <Details title={"İlanlar · " + d.listings.length}>
+                <Table
+                  rows={d.listings.map((l) => ({
+                    No: l.listing_no,
+                    İlan: l.title,
+                    Fiyat: money(l.price, l.currency),
+                    Durum: badgeNames[l.status],
+                  }))}
+                />
+              </Details>
+              <Details title={"Değerlendirmeler · " + d.reviews.length}>
+                <Table
+                  rows={d.reviews.map((r) => ({
+                    Yazan: r.reviewer_name,
+                    Yorum: r.comment,
+                    Puan: r.rating,
+                  }))}
+                />
+              </Details>
+              <Details title={"Şikâyetler · " + d.reportsAgainst.length}>
+                <Table rows={d.reportsAgainst.map((r) => ({ Şikâyet: r.reason, İlan: r.title }))} />
+              </Details>
+            </>
+          )}
+
+          {owner && (
+            <Details title="Yönetici işlemleri">
+              <Table
+                rows={d.log.map((r) => ({
+                  Tarih: date(r.created_at),
+                  İşlem: r.summary,
+                  Yönetici: r.admin_name,
+                }))}
+              />
+            </Details>
+          )}
         </>
-      )}
-      {permitted(scope, "finance") && (
-        <Details title={"Kredi bakiyesi · " + d.credits}>
-          <Table
-            rows={d.creditLedger.map((r) => ({
-              Tarih: date(r.created_at),
-              Kredi: r.amount,
-              Gerekçe: r.reason,
-            }))}
+      }
+
+      manage={
+        (owner || permitted(scope, "support") || permitted(scope, "finance")) && (
+          <Actions
+            items={[
+              permitted(scope, "support") && {
+                label: "Özel not",
+                icon: StickyNote,
+                body: (
+                  <>
+                    <p>Bu not üyeye gönderilmez.</p>
+                    <Save
+                      submit={(f) => members.adminSetUserNote({ data: { userId, note: f.note } })}
+                      after={close}
+                    >
+                      <Field name="note" label="Özel not" type="area" value={u.admin_note} />
+                    </Save>
+                  </>
+                ),
+              },
+              permitted(scope, "support") && {
+                label: "Bildirim",
+                icon: Send,
+                body: (
+                  <>
+                    <Save
+                      submit={(f) =>
+                        members.adminNotifyUser({ data: { userId, title: f.title, body: f.body } })
+                      }
+                      title="Gönder"
+                      question={u.display_name + " adlı üyeye bildirim gönderilsin mi?"}
+                    >
+                      <Field name="title" label="Başlık" required />
+                      <Field name="body" label="Mesaj" type="area" required />
+                    </Save>
+                  </>
+                ),
+              },
+              permitted(scope, "finance") && {
+                label: "Kredi",
+                icon: Wallet,
+                body: (
+                  <>
+                    <p>
+                      Mevcut bakiye · <strong>{d.credits} kredi</strong>
+                    </p>
+                    <Save
+                      submit={(f) =>
+                        members.adminGrantCredits({
+                          data: { userId, amount: +f.amount, reason: f.reason },
+                        })
+                      }
+                      title="Bakiyeyi güncelle"
+                      after={close}
+                      question="Üyenin kredi bakiyesi değiştirilsin mi?"
+                    >
+                      <Field name="amount" label="Kredi değişimi (+/−)" type="number" required />
+                      {reason}
+                    </Save>
+
+                    <Table
+                      rows={d.creditLedger.map((r) => ({
+                        Tarih: date(r.created_at),
+                        Kredi: r.amount,
+                        Gerekçe: r.reason,
+                      }))}
+                    />
+                  </>
+                ),
+              },
+              owner && {
+                label: "Yetkiler",
+                icon: ShieldCheck,
+                body: (
+                  <>
+                    <Save
+                      submit={(f) =>
+                        members.adminSetUserRole({
+                          data: {
+                            userId,
+                            role: f.role === "USER" ? "USER" : "ADMIN",
+                            scope: f.role === "USER" ? undefined : (f.role as Scope),
+                            password: f.password,
+                          },
+                        })
+                      }
+                      after={close}
+                      question="Kullanıcının erişim yetkileri değiştirilsin mi?"
+                    >
+                      <Field
+                        label="Rol"
+                        name="role"
+                        value={u.role === "ADMIN" ? u.scope : "USER"}
+                        options={{ USER: "Üye", ...scopeNames }}
+                      />
+                      <Field type="password" name="password" label="Kendi yönetici parolanız" />
+                    </Save>
+                  </>
+                ),
+              },
+              owner && {
+                label: "Oturumlar",
+                icon: Monitor,
+                body: (
+                  <>
+                    <p>{d.sessions.length} açık oturum</p>
+                    {d.sessions.map((s) => (
+                      <Save
+                        key={s.id}
+                        submit={() =>
+                          members.adminRevokeSessions({ data: { userId, sessionId: s.id } })
+                        }
+                        title="Oturumu sonlandır"
+                        question="Bu oturum kapatılsın mı?"
+                      >
+                        <small>
+                          {s.ip} · {date(s.created_at)} · {s.ua}
+                        </small>
+                      </Save>
+                    ))}
+                    <Save
+                      title="Tüm oturumları kapat"
+                      danger
+                      question="Üyenin tüm oturumları kapatılsın mı?"
+                      submit={() => members.adminRevokeSessions({ data: { userId } })}
+                    />
+                  </>
+                ),
+              },
+              owner && {
+                label: "E-posta",
+                icon: MailCheck,
+                body: (
+                  <>
+                    <p>
+                      {u.email} · {u.email_verified ? "Doğrulandı" : "Doğrulanmadı"}
+                    </p>
+                    {!u.email_verified && (
+                      <Save
+                        title="E-postayı doğrula"
+                        question="Üyenin e-postası doğrulanmış olarak işaretlensin mi?"
+                        submit={() => members.adminVerifyEmail({ data: { userId } })}
+                        after={close}
+                      />
+                    )}
+                  </>
+                ),
+              },
+              owner && {
+                label: "Kısıtlamalar",
+                icon: Ban,
+                body: (
+                  <>
+                    <div className="sky-actions">
+                      <button className="sky-btn" onClick={() => open("restriction", userId)}>
+                        Kısıtla
+                      </button>
+                      <button className="sky-btn" onClick={() => open("limit", userId)}>
+                        Kota tanımla
+                      </button>
+                    </div>
+                    {u.banned_at ? (
+                      <Save
+                        submit={(f) =>
+                          members.adminUnbanUser({ data: { userId, restoreListings: !!f.restore } })
+                        }
+                        title="Engeli kaldır"
+                        after={close}
+                      >
+                        <Tick name="restore" label="İlanları da geri yükle" />
+                      </Save>
+                    ) : (
+                      <Save
+                        after={close}
+                        submit={(f) =>
+                          members.adminBanUser({
+                            data: { userId, reason: f.reason, days: f.days ? +f.days : undefined },
+                          })
+                        }
+                        title="Üyeyi engelle"
+                        danger
+                        question="Üyenin hesabı askıya alınsın mı?"
+                      >
+                        {reason}
+                        <Field name="days" label="Süre (gün) · süresizse boş bırak" type="number" />
+                      </Save>
+                    )}
+                    {u.deletion_requested_at && (
+                      <Save
+                        title="Silme talebini iptal et"
+                        submit={() => members.adminCancelUserDeletion({ data: { userId } })}
+                        after={close}
+                        question="Üyenin silme talebi iptal edilsin mi?"
+                      />
+                    )}
+                  </>
+                ),
+              },
+              owner && {
+                label: "Hesabı sil",
+                icon: UserRoundX,
+                danger: true,
+                body: (
+                  <>
+                    <p>
+                      Bu işlem geri alınamaz. Silinecek hesap <strong>{u.display_name}</strong> (
+                      {u.email}).
+                    </p>
+                    <Save
+                      title="Hesabı kalıcı olarak sil"
+                      danger
+                      question={
+                        u.display_name +
+                        " hesabı geri alınamaz şekilde silinecek. Onaylıyor musunuz?"
+                      }
+                      after={close}
+                      submit={(f) =>
+                        members.adminDeleteUser({ data: { userId, deleteListings: !!f.remove } })
+                      }
+                    >
+                      <Tick name="remove" label="İlanlarını da sil" />
+                    </Save>
+                  </>
+                ),
+              },
+            ]}
           />
-          <Save
-            submit={(f) =>
-              members.adminGrantCredits({ data: { userId, amount: +f.amount, reason: f.reason } })
-            }
-            title="Bakiyeyi güncelle"
-            after={close}
-            question="Üyenin kredi bakiyesi değiştirilsin mi?"
-          >
-            <Field name="amount" label="Kredi değişimi (+/−)" type="number" required />
-            {reason}
-          </Save>
-        </Details>
-      )}
-      {owner && (
-        <>
-          <Details title="Profili düzenle">
-            <Save
-              submit={(f) =>
-                members.adminUpdateUser({
-                  data: {
-                    userId,
-                    display_name: f.display_name,
-                    city: f.city,
-                    district: f.district,
-                    phone: f.phone,
-                    bio: f.bio,
-                  },
-                })
-              }
-              after={close}
-            >
-              {Object.entries({
-                display_name: "Ad soyad",
-                phone: "Telefon",
-                city: "İl",
-                district: "İlçe",
-                bio: "Hakkında",
-              }).map(([k, v]) => (
-                <Field key={k} name={k} label={v} value={str(u, k)} />
-              ))}
-            </Save>
-            {!u.email_verified && (
-              <Save
-                title="E-postayı doğrula"
-                question="Üyenin e-postası doğrulanmış olarak işaretlensin mi?"
-                submit={() => members.adminVerifyEmail({ data: { userId } })}
-                after={close}
-              />
-            )}
-          </Details>
-          <Details title="Roller ve erişim">
-            <Save
-              submit={(f) =>
-                members.adminSetUserRole({
-                  data: {
-                    userId,
-                    role: f.role === "USER" ? "USER" : "ADMIN",
-                    scope: f.role === "USER" ? undefined : (f.role as Scope),
-                    password: f.password,
-                  },
-                })
-              }
-              after={close}
-              question="Kullanıcının erişim yetkileri değiştirilsin mi?"
-            >
-              <Field
-                label="Rol"
-                name="role"
-                value={u.role === "ADMIN" ? u.scope : "USER"}
-                options={{ USER: "Üye", ...scopeNames }}
-              />
-              <Field type="password" name="password" label="Kendi yönetici parolanız" />
-            </Save>
-          </Details>
-          <Details title={"Açık oturumlar · " + d.sessions.length}>
-            {d.sessions.map((s) => (
-              <Save
-                key={s.id}
-                submit={() => members.adminRevokeSessions({ data: { userId, sessionId: s.id } })}
-                title="Oturumu sonlandır"
-                question="Bu oturum kapatılsın mı?"
-              >
-                <small>
-                  {s.ip} · {date(s.created_at)} · {s.ua}
-                </small>
-              </Save>
-            ))}
-            <Save
-              title="Tüm oturumları kapat"
-              danger
-              question="Üyenin tüm oturumları kapatılsın mı?"
-              submit={() => members.adminRevokeSessions({ data: { userId } })}
-            />
-          </Details>
-          <Details title="Kısıtlamalar ve hesap işlemleri">
-            <div className="sky-actions">
-              <button className="sky-btn" onClick={() => open("restriction", userId)}>
-                Kısıtla
-              </button>
-              <button className="sky-btn" onClick={() => open("limit", userId)}>
-                Kota tanımla
-              </button>
-            </div>
-            {u.banned_at ? (
-              <Save
-                submit={(f) =>
-                  members.adminUnbanUser({ data: { userId, restoreListings: !!f.restore } })
-                }
-                title="Engeli kaldır"
-                after={close}
-              >
-                <Tick name="restore" label="İlanları da geri yükle" />
-              </Save>
-            ) : (
-              <Save
-                after={close}
-                submit={(f) =>
-                  members.adminBanUser({
-                    data: { userId, reason: f.reason, days: f.days ? +f.days : undefined },
-                  })
-                }
-                title="Üyeyi engelle"
-                danger
-                question="Üyenin hesabı askıya alınsın mı?"
-              >
-                {reason}
-                <Field name="days" label="Süre (gün) · süresizse boş bırak" type="number" />
-              </Save>
-            )}
-            {u.deletion_requested_at && (
-              <Save
-                title="Silme talebini iptal et"
-                submit={() => members.adminCancelUserDeletion({ data: { userId } })}
-                after={close}
-                question="Üyenin silme talebi iptal edilsin mi?"
-              />
-            )}
-            <Save
-              title="Hesabı kalıcı olarak sil"
-              danger
-              question={
-                u.display_name + " hesabı geri alınamaz şekilde silinecek. Onaylıyor musunuz?"
-              }
-              after={close}
-              submit={(f) =>
-                members.adminDeleteUser({ data: { userId, deleteListings: !!f.remove } })
-              }
-            >
-              <Tick name="remove" label="İlanlarını da sil" />
-            </Save>
-          </Details>
-          <Details title="Yönetici işlemleri">
-            <Table
-              rows={d.log.map((r) => ({
-                Tarih: date(r.created_at),
-                İşlem: r.summary,
-                Yönetici: r.admin_name,
-              }))}
-            />
-          </Details>
-        </>
-      )}
-    </>
+        )
+      }
+    />
   );
 }
-
 function Receipts() {
   const { scope } = useSpace();
   const q = useQuery({
